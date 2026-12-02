@@ -133,6 +133,8 @@ class ExtractionLineItem(Base):
         ForeignKey("gl_accounts.id"), nullable=True
     )
     gl_confidence: Mapped[float | None] = mapped_column(nullable=True)
+    # Why this account was predicted — shown in the review queue (Day 10-11).
+    gl_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
 
     extraction: Mapped[Extraction] = relationship(back_populates="line_items")
 

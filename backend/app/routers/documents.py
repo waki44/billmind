@@ -15,10 +15,12 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..models import Document, Extraction, ExtractionLineItem, ReviewAction
+from ..models import Document, Extraction, ExtractionLineItem, ReviewAction, Vendor
 from ..pipeline.classify import classify_document
 from ..pipeline.extract import extract_fields
+from ..pipeline.gl import predict_gl_account
 from ..schemas import CorrectionIn, DocumentDetailOut, DocumentOut
+from ..textutil import normalise_name
 
 router = APIRouter(prefix="/documents", tags=["documents"])
 
@@ -110,6 +112,28 @@ def process_document(document_id: int, db: Session = Depends(get_db)):
             )
         )
     db.add(extraction)
+
+    # GL prediction (Week 2, Day 10-11): one prediction per line item, with
+    # a shown reason. The vendor is matched on the normalised name; no
+    # match means vendor_id None and the predictor leans on history alone.
+    # Until gl.py lands, the stub raises NotImplementedError and the GL
+    # fields honestly stay empty.
+    vendor_id = None
+    if extraction.vendor_text:
+        vendor = (
+            db.query(Vendor)
+            .filter_by(normalised_name=normalise_name(extraction.vendor_text))
+            .first()
+        )
+        vendor_id = vendor.id if vendor else None
+    for item in extraction.line_items:
+        try:
+            pred = predict_gl_account(item.description, vendor_id, db)
+        except NotImplementedError:
+            break
+        item.predicted_gl_account_id = pred.get("gl_account_id")
+        item.gl_confidence = pred.get("confidence")
+        item.gl_reason = pred.get("reason")
 
     doc.doc_type = classify_document(doc.file_path, fields.get("raw_text"))
     doc.status = "extracted"

@@ -15,6 +15,7 @@ class LineItemOut(BaseModel):
     amount: Decimal | None = None
     predicted_gl_account_id: int | None = None
     gl_confidence: float | None = None
+    gl_reason: str | None = None
 
 
 class ExtractionOut(BaseModel):

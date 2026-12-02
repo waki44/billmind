@@ -12,6 +12,7 @@ from decimal import Decimal
 
 from .db import SessionLocal, init_db
 from .models import GLAccount, POLineItem, PurchaseOrder, Vendor
+from .textutil import normalise_name as normalise
 
 CHART_OF_ACCOUNTS = [
     ("5000", "Office Supplies"),
@@ -55,10 +56,6 @@ PURCHASE_ORDERS = [
         [("Event banner printing (6x3 ft)", Decimal("2"), Decimal("8500"))],
     ),
 ]
-
-
-def normalise(name: str) -> str:
-    return re.sub(r"[^a-z0-9 ]", "", name.lower()).strip()
 
 
 def seed(db) -> dict:

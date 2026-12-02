@@ -62,6 +62,11 @@ def _patch(monkeypatch, duplicate: bool):
     )
     monkeypatch.setattr(documents_router, "find_po_for_invoice", lambda e, db: dict(MATCH))
     monkeypatch.setattr(documents_router, "is_duplicate", lambda e, db: duplicate)
+    # Isolate from Day 13-14 confidence: this test is about bill+match wiring.
+    def _not_built(signals):
+        raise NotImplementedError
+
+    monkeypatch.setattr(documents_router, "composite_confidence", _not_built)
 
 
 def test_invoice_becomes_bill_with_match(monkeypatch):

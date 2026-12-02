@@ -60,6 +60,11 @@ def test_process_stores_extraction_and_classifies(monkeypatch):
         },
     )
     monkeypatch.setattr(documents_router, "is_duplicate", lambda e, db: False)
+    # Isolate from Day 13-14 confidence: this test is about extraction+classify.
+    def _not_built(signals):
+        raise NotImplementedError
+
+    monkeypatch.setattr(documents_router, "composite_confidence", _not_built)
     with TestClient(app) as client:
         doc_id = _upload(client, "invoice_1042.pdf")
         r = client.post(f"/documents/{doc_id}/process")

@@ -19,6 +19,9 @@ services:
     build: ./backend
     environment:
       DATABASE_URL: postgresql+psycopg://billmind:billmind@db:5432/billmind
+      # Vision stage (Week 2) — set in the repo-root .env; empty = stage off
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      VISION_MODEL: ${VISION_MODEL:-gemini-2.0-flash}
     ports:
       - "8000:8000"
       # 8080 is only for the one-time Gmail OAuth consent redirect

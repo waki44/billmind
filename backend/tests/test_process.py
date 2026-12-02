@@ -45,6 +45,21 @@ def _upload(client: TestClient, name: str) -> int:
 def test_process_stores_extraction_and_classifies(monkeypatch):
     init_db()
     monkeypatch.setattr(documents_router, "extract_fields", lambda path: dict(CANNED))
+    # Isolate from Day-12 matching: this test is about extraction+classify,
+    # and the shared test DB would otherwise flag CANNED as a duplicate.
+    monkeypatch.setattr(
+        documents_router,
+        "find_po_for_invoice",
+        lambda e, db: {
+            "po_id": None,
+            "match_type": "none",
+            "qty_diff": None,
+            "price_diff": None,
+            "amount_diff": None,
+            "verdict": "no_po",
+        },
+    )
+    monkeypatch.setattr(documents_router, "is_duplicate", lambda e, db: False)
     with TestClient(app) as client:
         doc_id = _upload(client, "invoice_1042.pdf")
         r = client.post(f"/documents/{doc_id}/process")

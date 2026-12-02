@@ -58,8 +58,15 @@ def test_seed_is_idempotent_and_complete():
         assert first["vendors"] == 3
         assert first["purchase_orders_created"] == 3
         assert second["purchase_orders_created"] == 0  # no duplicates on re-run
-        assert db.query(models.PurchaseOrder).count() == 3
-        assert db.query(models.POLineItem).count() == 4
+        # Count only the seed's own POs — other tests add their own rows to
+        # the shared test DB.
+        seed_pos = (
+            db.query(models.PurchaseOrder)
+            .filter(models.PurchaseOrder.po_number.in_(["PO-2026-001", "PO-2026-002", "PO-2026-003"]))
+            .all()
+        )
+        assert len(seed_pos) == 3
+        assert sum(len(po.line_items) for po in seed_pos) == 4
     finally:
         db.close()
 

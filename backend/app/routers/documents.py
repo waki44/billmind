@@ -17,6 +17,7 @@ from ..config import settings
 from ..db import get_db
 from ..models import Bill, Document, Extraction, ExtractionLineItem, Match, ReviewAction, Vendor
 from ..pipeline.classify import classify_document
+from ..pipeline.confidence import composite_confidence, totals_reconcile
 from ..pipeline.extract import extract_fields
 from ..pipeline.gl import predict_gl_account
 from ..pipeline.matching import find_po_for_invoice, is_duplicate
@@ -144,21 +145,22 @@ def process_document(document_id: int, db: Session = Depends(get_db)):
     # its stubs raise NotImplementedError and the bill is created without a
     # match row — honest, not faked.
     duplicate = False
+    match_result = None
     if doc.doc_type == "invoice":
         bill = Bill(document_id=doc.id, vendor_id=vendor_id, status="draft")
         db.add(bill)
         db.flush()
         try:
-            result = find_po_for_invoice(extraction, db)
+            match_result = find_po_for_invoice(extraction, db)
             db.add(
                 Match(
                     bill_id=bill.id,
-                    po_id=result.get("po_id"),
-                    match_type=result.get("match_type") or "none",
-                    qty_diff=_to_decimal(result.get("qty_diff")),
-                    price_diff=_to_decimal(result.get("price_diff")),
-                    amount_diff=_to_decimal(result.get("amount_diff")),
-                    verdict=result.get("verdict"),
+                    po_id=match_result.get("po_id"),
+                    match_type=match_result.get("match_type") or "none",
+                    qty_diff=_to_decimal(match_result.get("qty_diff")),
+                    price_diff=_to_decimal(match_result.get("price_diff")),
+                    amount_diff=_to_decimal(match_result.get("amount_diff")),
+                    verdict=match_result.get("verdict"),
                 )
             )
         except NotImplementedError:
@@ -169,6 +171,50 @@ def process_document(document_id: int, db: Session = Depends(get_db)):
             duplicate = False
 
     doc.status = "review" if duplicate else "extracted"
+
+    # Composite confidence + totals hard gate (Week 2, Day 13-14). The gate
+    # is checked before the score is consulted: totals that do not
+    # reconcile can NEVER auto-draft, whatever the score says. Until
+    # confidence.py lands, its stubs raise NotImplementedError and the
+    # document keeps the pre-confidence status above.
+    if doc.doc_type == "invoice":
+        try:
+            reconciles = totals_reconcile(
+                extraction.subtotal, extraction.tax, extraction.total
+            )
+            amounts = [i.amount for i in extraction.line_items if i.amount is not None]
+            items_sum_ok = None
+            if amounts and extraction.subtotal is not None:
+                items_sum_ok = abs(sum(amounts) - extraction.subtotal) <= Decimal("0.02")
+            gl_scores = [
+                i.gl_confidence for i in extraction.line_items if i.gl_confidence is not None
+            ]
+            signals = {
+                "stage_used": extraction.stage_used,
+                "totals_reconcile": reconciles,
+                "line_items_sum_to_subtotal": items_sum_ok,
+                "vendor_recognised": vendor_id is not None,
+                "is_duplicate": duplicate,
+                "match_verdict": (match_result or {}).get("verdict"),
+                "gl_confidence_min": min(gl_scores) if gl_scores else None,
+                "fields_present": {
+                    "vendor": bool(extraction.vendor_text),
+                    "invoice_number": bool(extraction.invoice_number),
+                    "total": extraction.total is not None,
+                    "date": extraction.invoice_date is not None,
+                },
+            }
+            score = composite_confidence(signals)
+            doc.confidence = score
+            if not reconciles or duplicate:
+                doc.status = "review"
+            elif score >= settings.auto_post_threshold:
+                doc.status = "auto_drafted"
+            else:
+                doc.status = "review"
+        except NotImplementedError:
+            pass
+
     db.commit()
     db.refresh(doc)
     return doc

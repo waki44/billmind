@@ -6,6 +6,8 @@ Approve posts to QuickBooks Online sandbox in Week 3 — until then it is an
 honest stub that says so, instead of pretending to post.
 """
 import shutil
+from datetime import date
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
@@ -13,7 +15,9 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..models import Document, ReviewAction
+from ..models import Document, Extraction, ExtractionLineItem, ReviewAction
+from ..pipeline.classify import classify_document
+from ..pipeline.extract import extract_fields
 from ..schemas import CorrectionIn, DocumentDetailOut, DocumentOut
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -23,8 +27,7 @@ router = APIRouter(prefix="/documents", tags=["documents"])
 def upload_document(file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Manual intake: store the file, create the document row.
 
-    Classification + extraction get triggered here once the Week 1 pipeline
-    lands (Day 4 classifier, Day 5-7 extraction chain).
+    Classification + extraction run via POST /documents/{id}/process.
     """
     upload_dir = Path(settings.upload_dir)
     upload_dir.mkdir(parents=True, exist_ok=True)
@@ -34,6 +37,82 @@ def upload_document(file: UploadFile = File(...), db: Session = Depends(get_db))
 
     doc = Document(source="upload", file_path=str(dest), status="received")
     db.add(doc)
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+def _to_decimal(value) -> Decimal | None:
+    if value is None:
+        return None
+    try:
+        return Decimal(str(value))
+    except InvalidOperation:
+        return None
+
+
+def _to_date(value) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+@router.post("/{document_id}/process", response_model=DocumentDetailOut)
+def process_document(document_id: int, db: Session = Depends(get_db)):
+    """Run the Week-1 pipeline on one document: extract, then classify.
+
+    Extraction runs first because the classifier's second signal is the
+    extracted raw text. The result is stored as an immutable Extraction row;
+    processing the same document twice is refused (409) rather than
+    overwriting history.
+    """
+    doc = db.get(Document, document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    if doc.extraction is not None:
+        raise HTTPException(
+            status_code=409,
+            detail="document already processed; extractions are immutable",
+        )
+    try:
+        fields = extract_fields(doc.file_path)
+    except NotImplementedError:
+        raise HTTPException(
+            status_code=501,
+            detail="extraction chain lands in Week 1 (Day 5-7); not built yet",
+        )
+
+    extraction = Extraction(
+        document_id=doc.id,
+        stage_used=str(fields.get("stage_used") or "text"),
+        raw_json=fields,
+        vendor_text=fields.get("vendor_text"),
+        invoice_number=fields.get("invoice_number"),
+        invoice_date=_to_date(fields.get("invoice_date")),
+        due_date=_to_date(fields.get("due_date")),
+        subtotal=_to_decimal(fields.get("subtotal")),
+        tax=_to_decimal(fields.get("tax")),
+        total=_to_decimal(fields.get("total")),
+        currency=fields.get("currency"),
+    )
+    for item in fields.get("line_items") or []:
+        extraction.line_items.append(
+            ExtractionLineItem(
+                description=str(item.get("description") or ""),
+                qty=_to_decimal(item.get("qty")),
+                unit_price=_to_decimal(item.get("unit_price")),
+                amount=_to_decimal(item.get("amount")),
+            )
+        )
+    db.add(extraction)
+
+    doc.doc_type = classify_document(doc.file_path, fields.get("raw_text"))
+    doc.status = "extracted"
     db.commit()
     db.refresh(doc)
     return doc

@@ -18,8 +18,11 @@ class Settings(BaseSettings):
 
     # Week 1 (Day 2-3) — Gmail OAuth. Both files are git-ignored; the token
     # is created by the one-time `python -m app.gmail_auth` consent step.
+    # The token lives under uploads/ on purpose: under Docker that is a
+    # named volume (always writable), while the bind-mounted code folder
+    # may be read-only depending on where the project sits on the host.
     gmail_credentials_file: str = "credentials.json"
-    gmail_token_file: str = "token.json"
+    gmail_token_file: str = "uploads/token.json"
     gmail_sync_max_messages: int = 50
 
 

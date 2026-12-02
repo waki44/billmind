@@ -8,3 +8,6 @@ __pycache__/
 uploads/*
 !uploads/.gitkeep
 *.db
+
+backend/uploads/*
+!backend/uploads/.gitkeep

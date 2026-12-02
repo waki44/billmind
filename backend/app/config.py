@@ -25,7 +25,7 @@ class Settings(BaseSettings):
     gmail_token_file: str = "uploads/token.json"
     # Week 2 (Day 8-9) — vision LLM stage (Gemini). Empty key = stage off.
     gemini_api_key: str = ""
-    vision_model: str = "gemini-3.8-flash"
+    vision_model: str = "gemini-3.5-flash-lite"
     gmail_sync_max_messages: int = 50
 
 

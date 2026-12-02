@@ -16,8 +16,12 @@ Pick them from what the benchmark set shows, and be able to defend each one.
 """
 
 
-def find_po_for_invoice(extraction) -> dict:
-    """Return the match result dict for one extraction (see models.Match)."""
+def find_po_for_invoice(extraction, db) -> dict:
+    """Return the match result dict for one extraction (see models.Match).
+
+    Keys: po_id, match_type (exact/fuzzy/none), qty_diff, price_diff,
+    amount_diff, verdict (matched/mismatch/short_pay/no_po).
+    """
     raise NotImplementedError("Week 2, Day 12 — three-way match is judgment-layer work.")
 
 

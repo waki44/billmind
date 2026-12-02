@@ -15,10 +15,11 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..models import Document, Extraction, ExtractionLineItem, ReviewAction, Vendor
+from ..models import Bill, Document, Extraction, ExtractionLineItem, Match, ReviewAction, Vendor
 from ..pipeline.classify import classify_document
 from ..pipeline.extract import extract_fields
 from ..pipeline.gl import predict_gl_account
+from ..pipeline.matching import find_po_for_invoice, is_duplicate
 from ..schemas import CorrectionIn, DocumentDetailOut, DocumentOut
 from ..textutil import normalise_name
 
@@ -136,7 +137,38 @@ def process_document(document_id: int, db: Session = Depends(get_db)):
         item.gl_reason = pred.get("reason")
 
     doc.doc_type = classify_document(doc.file_path, fields.get("raw_text"))
-    doc.status = "extracted"
+
+    # Three-way match + duplicate detection (Week 2, Day 12): invoices become
+    # bills; the match verdict lands on the matches table. A suspected
+    # duplicate goes straight to the review queue. Until matching.py lands,
+    # its stubs raise NotImplementedError and the bill is created without a
+    # match row — honest, not faked.
+    duplicate = False
+    if doc.doc_type == "invoice":
+        bill = Bill(document_id=doc.id, vendor_id=vendor_id, status="draft")
+        db.add(bill)
+        db.flush()
+        try:
+            result = find_po_for_invoice(extraction, db)
+            db.add(
+                Match(
+                    bill_id=bill.id,
+                    po_id=result.get("po_id"),
+                    match_type=result.get("match_type") or "none",
+                    qty_diff=_to_decimal(result.get("qty_diff")),
+                    price_diff=_to_decimal(result.get("price_diff")),
+                    amount_diff=_to_decimal(result.get("amount_diff")),
+                    verdict=result.get("verdict"),
+                )
+            )
+        except NotImplementedError:
+            pass
+        try:
+            duplicate = bool(is_duplicate(extraction, db))
+        except NotImplementedError:
+            duplicate = False
+
+    doc.status = "review" if duplicate else "extracted"
     db.commit()
     db.refresh(doc)
     return doc

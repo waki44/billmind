@@ -151,6 +151,7 @@ class Bill(Base):
 
     document: Mapped[Document] = relationship(back_populates="bill")
     vendor: Mapped[Vendor | None] = relationship()
+    matches: Mapped[list["Match"]] = relationship(back_populates="bill")
 
 
 class Match(Base):
@@ -166,6 +167,8 @@ class Match(Base):
     price_diff: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     amount_diff: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     verdict: Mapped[str | None] = mapped_column(String(30), nullable=True)  # matched / mismatch / short_pay / no_po
+
+    bill: Mapped[Bill] = relationship(back_populates="matches")
 
 
 class ReviewAction(Base):

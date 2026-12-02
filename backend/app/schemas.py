@@ -47,10 +47,32 @@ class DocumentOut(BaseModel):
     created_at: datetime | None = None
 
 
+class MatchOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    po_id: int | None = None
+    match_type: str
+    qty_diff: Decimal | None = None
+    price_diff: Decimal | None = None
+    amount_diff: Decimal | None = None
+    verdict: str | None = None
+
+
+class BillOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    vendor_id: int | None = None
+    status: str
+    matches: list[MatchOut] = []
+
+
 class DocumentDetailOut(DocumentOut):
     extraction: ExtractionOut | None = None
-    # match verdict + confidence breakdown get attached here by the
-    # judgment layer in Week 2 (three-way match, Day 12; confidence, Day 13-14).
+    bill: BillOut | None = None
+    # confidence breakdown gets attached here by the judgment layer in
+    # Week 2 (confidence, Day 13-14).
 
 
 class CorrectionIn(BaseModel):

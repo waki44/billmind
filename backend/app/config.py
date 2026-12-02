@@ -23,6 +23,9 @@ class Settings(BaseSettings):
     # may be read-only depending on where the project sits on the host.
     gmail_credentials_file: str = "credentials.json"
     gmail_token_file: str = "uploads/token.json"
+    # Week 2 (Day 8-9) — vision LLM stage (Gemini). Empty key = stage off.
+    gemini_api_key: str = ""
+    vision_model: str = "gemini-2.0-flash"
     gmail_sync_max_messages: int = 50
 
 

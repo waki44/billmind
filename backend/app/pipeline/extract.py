@@ -168,9 +168,68 @@ def extract_fields(file_path: str) -> dict:
         logger.exception("extract_fields crashed for %s", file_path)
         result = _build_result("ocr" if _is_image(file_path) else "text", "")
 
-    # TODO(vision): if _is_incomplete(result), send the page image(s) to the
-    # vision-LLM stage here, merge its fields, and set stage_used = "vision".
+    # Stage 3 (vision LLM): only when stages 1-2 left the result incomplete
+    # and a Gemini key is configured. The vision module is imported lazily so
+    # the chain keeps working before it lands / when the stage is off.
+    if _is_incomplete(result):
+        vision = _run_vision(file_path)
+        if vision is not None:
+            result = _merge_vision(result, vision)
     return result
+
+
+def _run_vision(file_path: str) -> dict | None:
+    from ..config import settings
+
+    if not settings.gemini_api_key:
+        return None
+    try:
+        from .vision import vision_extract
+    except ImportError:
+        logger.warning("vision stage requested but app.pipeline.vision is missing")
+        return None
+    try:
+        return vision_extract(
+            file_path, api_key=settings.gemini_api_key, model=settings.vision_model
+        )
+    except Exception:
+        logger.exception("vision stage crashed for %s", file_path)
+        return None
+
+
+def _merge_vision(result: Result, vision: dict) -> Result:
+    """Vision fills gaps; a complete vision result replaces the money fields.
+
+    Rules: if vision is complete (total present, totals consistent), its
+    scalar fields and line items win, keeping the earlier raw_text when
+    vision returned none. Otherwise vision only fills fields that are still
+    None, and stage_used becomes 'vision' only when vision supplied total.
+    """
+    vision_complete = vision.get("total") is not None and _totals_consistent(
+        vision.get("subtotal"), vision.get("tax"), vision.get("total")
+    )
+    merged = dict(result)
+    if vision_complete:
+        for key in _SCALAR_FIELDS:
+            if vision.get(key) is not None:
+                merged[key] = vision[key]
+        if vision.get("line_items"):
+            merged["line_items"] = vision["line_items"]
+        merged["stage_used"] = "vision"
+    else:
+        for key in _SCALAR_FIELDS:
+            if merged[key] is None and vision.get(key) is not None:
+                merged[key] = vision[key]
+        if not merged["line_items"] and vision.get("line_items"):
+            merged["line_items"] = vision["line_items"]
+        if result["total"] is None and vision.get("total") is not None:
+            merged["stage_used"] = "vision"
+    if not merged["raw_text"] and vision.get("raw_text"):
+        merged["raw_text"] = vision["raw_text"]
+    merged["totals_check"] = _totals_consistent(
+        merged["subtotal"], merged["tax"], merged["total"]
+    )
+    return merged
 
 
 # --------------------------------------------------------------------------- #

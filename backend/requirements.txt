@@ -6,6 +6,10 @@ pydantic>=2.7
 pydantic-settings>=2.3
 python-multipart>=0.0.9
 alembic>=1.13
+# Week 1 (Day 2-3) — Gmail OAuth + sync
+google-api-python-client>=2.140
+google-auth>=2.35
+google-auth-oauthlib>=1.2
 # Week 1 pipeline (installed now so the chain can be built without setup friction)
 PyMuPDF>=1.24
 pytesseract>=0.3.13

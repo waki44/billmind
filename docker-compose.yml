@@ -21,6 +21,9 @@ services:
       DATABASE_URL: postgresql+psycopg://billmind:billmind@db:5432/billmind
     ports:
       - "8000:8000"
+      # 8080 is only for the one-time Gmail OAuth consent redirect
+      # (python -m app.gmail_auth); harmless to leave mapped.
+      - "8080:8080"
     volumes:
       - ./backend:/code
       - billmind_uploads:/code/uploads

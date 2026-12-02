@@ -15,6 +15,10 @@ duplicate, does the total reconcile — and knowing when NOT to trust the machin
 
 - **Day 1 (done):** repo setup, Docker Compose (FastAPI + Postgres), the 11-table schema, seed data
   (chart of accounts + sample vendors/POs), API skeleton with all roadmap endpoints.
+- **Day 2-3 (code done, connect pending):** Gmail OAuth + sync — `POST /ingest/gmail/sync` stores
+  attachments and creates one `documents` row per attachment (idempotent; unit-tested against a fake
+  Gmail service). One-time connect: save the Google Cloud OAuth client JSON as `backend/credentials.json`,
+  then `docker compose exec api python -m app.gmail_auth` and approve in the browser.
 - **Judgment layer (the builder's own work, by design):** extraction tuning, the confidence-score formula,
   matching rules and the benchmark — see the `TODO(WAQAR)` markers in `backend/app/pipeline/`.
 

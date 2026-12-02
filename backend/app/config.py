@@ -16,5 +16,11 @@ class Settings(BaseSettings):
 
     upload_dir: str = "uploads"
 
+    # Week 1 (Day 2-3) — Gmail OAuth. Both files are git-ignored; the token
+    # is created by the one-time `python -m app.gmail_auth` consent step.
+    gmail_credentials_file: str = "credentials.json"
+    gmail_token_file: str = "token.json"
+    gmail_sync_max_messages: int = 50
+
 
 settings = Settings()

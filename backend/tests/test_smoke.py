@@ -35,7 +35,10 @@ EXPECTED_TABLES = {
 def _db():
     init_db()
     yield
-    Path("./test_billmind.db").unlink(missing_ok=True)
+    # NOTE: do not unlink test_billmind.db here — the engine's pooled
+    # connections keep the inode open and later test modules then hit
+    # "attempt to write a readonly database". The file is throwaway;
+    # delete it between runs instead.
 
 
 def test_schema_has_all_11_roadmap_tables():

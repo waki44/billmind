@@ -146,7 +146,7 @@ class Bill(Base):
     document_id: Mapped[int] = mapped_column(ForeignKey("documents.id"), unique=True, index=True)
     vendor_id: Mapped[int | None] = mapped_column(ForeignKey("vendors.id"), nullable=True)
     qbo_bill_id: Mapped[str | None] = mapped_column(String(100), nullable=True)  # set on QBO posting
-    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft / review / posted / rejected
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft / review / approved / posted / rejected
     posted_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     document: Mapped[Document] = relationship(back_populates="bill")

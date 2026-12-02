@@ -1,21 +1,33 @@
 """Document endpoints — the review queue's API.
 
-Working today (Day 1): upload, list (review queue), detail, reject, correct
-(corrections are logged to review_actions; extractions stay immutable).
-Approve posts to QuickBooks Online sandbox in Week 3 — until then it is an
-honest stub that says so, instead of pretending to post.
+Working today: upload, process (single + batch), list (review queue),
+detail, correct (corrections are logged to review_actions; extractions
+stay immutable), reject, approve (human sign-off), CSV export of
+approved bills. Posting to QuickBooks Online (POST /{id}/post-qbo) is
+an honest 501 until the Intuit integration lands in Week 3.
 """
+import csv
+import io
 import shutil
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Response, UploadFile
 from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
-from ..models import Bill, Document, Extraction, ExtractionLineItem, Match, ReviewAction, Vendor
+from ..models import (
+    Bill,
+    Document,
+    Extraction,
+    ExtractionLineItem,
+    GLAccount,
+    Match,
+    ReviewAction,
+    Vendor,
+)
 from ..pipeline.classify import classify_document
 from ..pipeline.confidence import composite_confidence, totals_reconcile
 from ..pipeline.extract import extract_fields
@@ -84,12 +96,58 @@ def process_document(document_id: int, db: Session = Depends(get_db)):
             detail="document already processed; extractions are immutable",
         )
     try:
-        fields = extract_fields(doc.file_path)
+        _process_document(doc, db)
     except NotImplementedError:
         raise HTTPException(
             status_code=501,
             detail="extraction chain lands in Week 1 (Day 5-7); not built yet",
         )
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+@router.post("/process-pending")
+def process_pending(db: Session = Depends(get_db)):
+    """Process every received-but-unprocessed document in one call.
+
+    Gmail sync lands attachments as status='received'; this is the batch
+    counterpart of POST /{id}/process so a sync can be followed by one
+    call instead of N. One bad file never kills the batch: failures are
+    reported per document and the rest still process.
+    """
+    pending = (
+        db.query(Document)
+        .filter(Document.status == "received")
+        .order_by(Document.created_at.asc())
+        .all()
+    )
+    summary = {"processed": 0, "auto_drafted": 0, "review": 0, "failed": []}
+    for doc in pending:
+        if doc.extraction is not None:
+            continue
+        try:
+            _process_document(doc, db)
+            db.commit()
+        except Exception as exc:  # per-document isolation, reported honestly
+            db.rollback()
+            summary["failed"].append({"document_id": doc.id, "error": str(exc)})
+            continue
+        summary["processed"] += 1
+        if doc.status == "auto_drafted":
+            summary["auto_drafted"] += 1
+        elif doc.status == "review":
+            summary["review"] += 1
+    return summary
+
+
+def _process_document(doc: Document, db: Session) -> None:
+    """The pipeline itself: extract -> classify -> GL -> match -> confidence.
+
+    Shared by the single-document and batch endpoints. Does not commit;
+    the caller owns the transaction.
+    """
+    fields = extract_fields(doc.file_path)
 
     extraction = Extraction(
         document_id=doc.id,
@@ -215,10 +273,6 @@ def process_document(document_id: int, db: Session = Depends(get_db)):
         except NotImplementedError:
             pass
 
-    db.commit()
-    db.refresh(doc)
-    return doc
-
 
 @router.get("", response_model=list[DocumentOut])
 def list_documents(status: str | None = None, db: Session = Depends(get_db)):
@@ -227,6 +281,62 @@ def list_documents(status: str | None = None, db: Session = Depends(get_db)):
     if status:
         q = q.filter(Document.status == status)
     return q.order_by(Document.created_at.desc()).all()
+
+
+@router.get("/export.csv")
+def export_approved_csv(db: Session = Depends(get_db)):
+    """Approved/posted bills as CSV — the interim sink until QBO posting.
+
+    One row per line item (the shape accountants import), with the
+    predicted GL code + name so the coding is visible outside the app.
+    Defined before /{document_id} so 'export.csv' is never read as an id.
+    """
+    bills = (
+        db.query(Bill)
+        .filter(Bill.status.in_(["approved", "posted"]))
+        .order_by(Bill.id.asc())
+        .all()
+    )
+    gl_by_id = {g.id: g for g in db.query(GLAccount).all()}
+    out = io.StringIO()
+    writer = csv.writer(out)
+    writer.writerow(
+        [
+            "bill_id", "vendor", "invoice_number", "invoice_date", "due_date",
+            "currency", "line_description", "qty", "unit_price", "amount",
+            "gl_code", "gl_name", "bill_total", "bill_status",
+        ]
+    )
+    for bill in bills:
+        ext = bill.document.extraction
+        if ext is None:
+            continue
+        vendor_name = bill.vendor.name if bill.vendor else (ext.vendor_text or "")
+        for item in ext.line_items:
+            gl = gl_by_id.get(item.predicted_gl_account_id)
+            writer.writerow(
+                [
+                    bill.id,
+                    vendor_name,
+                    ext.invoice_number or "",
+                    ext.invoice_date.isoformat() if ext.invoice_date else "",
+                    ext.due_date.isoformat() if ext.due_date else "",
+                    ext.currency or "",
+                    item.description,
+                    item.qty if item.qty is not None else "",
+                    item.unit_price if item.unit_price is not None else "",
+                    item.amount if item.amount is not None else "",
+                    gl.code if gl else "",
+                    gl.name if gl else "",
+                    ext.total if ext.total is not None else "",
+                    bill.status,
+                ]
+            )
+    return Response(
+        content=out.getvalue(),
+        media_type="text/csv",
+        headers={"Content-Disposition": "attachment; filename=billmind-approved-bills.csv"},
+    )
 
 
 @router.get("/{document_id}", response_model=DocumentDetailOut)
@@ -269,18 +379,46 @@ def reject_document(document_id: int, db: Session = Depends(get_db)):
     return doc
 
 
-@router.post("/{document_id}/approve")
+@router.post("/{document_id}/approve", response_model=DocumentDetailOut)
 def approve_document(document_id: int, db: Session = Depends(get_db)):
-    """Post the bill to QuickBooks Online sandbox (idempotent).
+    """Human sign-off: the bill is approved and ready to post.
 
-    Week 3, Day 18-19. Until the QBO integration lands this returns 501 on
-    purpose: an approve that silently does nothing would be worse than an
-    honest 'not built yet'.
+    Approval and posting are separate steps on purpose — approval is a
+    judgement recorded here (bill -> approved, review action logged);
+    posting to QuickBooks is POST /{id}/post-qbo, which stays an honest
+    501 until the QBO integration lands (Week 3, Day 18-19). CSV export
+    is the interim sink.
+    """
+    doc = db.get(Document, document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    if doc.bill is None:
+        raise HTTPException(
+            status_code=409,
+            detail="document has no bill (only processed invoices can be approved)",
+        )
+    if doc.bill.status in ("approved", "posted"):
+        raise HTTPException(status_code=409, detail=f"bill already {doc.bill.status}")
+    doc.bill.status = "approved"
+    doc.status = "approved"
+    db.add(ReviewAction(document_id=doc.id, user_action="approve"))
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+@router.post("/{document_id}/post-qbo")
+def post_to_qbo(document_id: int, db: Session = Depends(get_db)):
+    """Post an approved bill to QuickBooks Online sandbox (idempotent).
+
+    Not built yet: needs the Intuit developer app + OAuth consent, which
+    is a human step. Until then this is an honest 501 rather than a
+    silent no-op; approved bills are available via GET /export.csv.
     """
     doc = db.get(Document, document_id)
     if doc is None:
         raise HTTPException(status_code=404, detail="document not found")
     raise HTTPException(
         status_code=501,
-        detail="QuickBooks posting lands in Week 3 (Day 18-19); CSV export is the interim sink.",
+        detail="QuickBooks posting is not built yet (needs Intuit app + OAuth); use GET /documents/export.csv meanwhile.",
     )

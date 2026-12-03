@@ -169,8 +169,10 @@ export default function App() {
           ? `Bill #${selected} approved — ready to post.`
           : `Document #${selected} rejected.`
       );
-      setDetail(body);
+      // Reject returns the short document shape (no extraction), so always
+      // reload the full detail instead of trusting the response body.
       await Promise.all([loadDocs(), loadCounts()]);
+      await openDoc(selected);
     } catch (e) {
       setError(`${action} failed: ${e.message}`);
     } finally {

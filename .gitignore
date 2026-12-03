@@ -11,3 +11,7 @@ uploads/*
 
 backend/uploads/*
 !backend/uploads/.gitkeep
+
+# Frontend
+frontend/node_modules/
+frontend/dist/

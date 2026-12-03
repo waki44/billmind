@@ -216,10 +216,13 @@ export default function App() {
       const url = tab ? `${API}/documents?status=${tab}` : `${API}/documents`;
       const r = await fetch(url);
       if (!r.ok) throw new Error(`API ${r.status}`);
-      setDocs(await r.json());
+      const data = await r.json();
+      setDocs(data);
       setError("");
+      return data;
     } catch (e) {
       setError(`Cannot reach the BillMind API at ${API} — is the backend running? (${e.message})`);
+      return [];
     } finally {
       setLoading(false);
     }
@@ -286,6 +289,7 @@ export default function App() {
     clearTimeout(armTimer.current);
     setArmed(null);
     setBusy(action);
+    const idx = docs.findIndex((d) => d.id === selected);
     try {
       const r = await fetch(`${API}/documents/${selected}/${action}`, { method: "POST" });
       const body = await r.json().catch(() => ({}));
@@ -295,9 +299,24 @@ export default function App() {
         action === "approve" ? `Bill #${selected} approved` : `Document #${selected} rejected`,
         action === "approve" ? "It is ready to post." : "It will not be posted."
       );
-      setTimeout(() => setStamp(null), 1700);
-      await Promise.all([loadDocs(), loadCounts()]);
-      await openDoc(selected);
+      const fresh = await loadDocs();
+      await loadCounts();
+      // Auto-advance: move to the next document in this list on its own,
+      // so the reviewer never has to click "next" after a decision.
+      const stillThere = fresh.findIndex((d) => d.id === selected);
+      const next =
+        stillThere >= 0
+          ? fresh[stillThere + 1] || fresh[stillThere - 1] || null
+          : fresh[idx] || fresh[idx - 1] || null;
+      setTimeout(() => {
+        setStamp(null);
+        if (next) openDoc(next.id);
+        else {
+          setSelected(null);
+          setDetail(null);
+          setSheetOpen(false);
+        }
+      }, 1100);
     } catch (e) {
       toast(`${action} failed`, e.message, "fail");
     } finally {

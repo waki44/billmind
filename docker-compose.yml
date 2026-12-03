@@ -22,6 +22,10 @@ services:
       # Vision stage (Week 2) — set in the repo-root .env; empty = stage off
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
       VISION_MODEL: ${VISION_MODEL:-gemini-3.5-flash-lite}
+      # QuickBooks Online (Week 3) — set in the repo-root .env
+      QBO_CLIENT_ID: ${QBO_CLIENT_ID:-}
+      QBO_CLIENT_SECRET: ${QBO_CLIENT_SECRET:-}
+      QBO_REDIRECT_URI: "${QBO_REDIRECT_URI:-http://localhost:8000/qbo/callback}"
     ports:
       - "8000:8000"
       # 8080 is only for the one-time Gmail OAuth consent redirect

@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from ..config import settings
 from ..db import get_db
+from ..qbo import post_bill_to_qbo
 from ..models import (
     Bill,
     Document,
@@ -409,16 +410,5 @@ def approve_document(document_id: int, db: Session = Depends(get_db)):
 
 @router.post("/{document_id}/post-qbo")
 def post_to_qbo(document_id: int, db: Session = Depends(get_db)):
-    """Post an approved bill to QuickBooks Online sandbox (idempotent).
-
-    Not built yet: needs the Intuit developer app + OAuth consent, which
-    is a human step. Until then this is an honest 501 rather than a
-    silent no-op; approved bills are available via GET /export.csv.
-    """
-    doc = db.get(Document, document_id)
-    if doc is None:
-        raise HTTPException(status_code=404, detail="document not found")
-    raise HTTPException(
-        status_code=501,
-        detail="QuickBooks posting is not built yet (needs Intuit app + OAuth); use GET /documents/export.csv meanwhile.",
-    )
+    """Post an approved bill to QuickBooks Online (sandbox). Idempotent."""
+    return post_bill_to_qbo(document_id, db)

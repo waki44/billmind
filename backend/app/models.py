@@ -7,17 +7,18 @@ the eval dataset for free.
 from datetime import date, datetime
 from decimal import Decimal
 
-from sqlalchemy import (
+from sqlalchemy import (  # type: ignore[reportMissingImports]
     JSON,
     Date,
     DateTime,
     ForeignKey,
+    Integer,
     Numeric,
     String,
     Text,
     func,
 )
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship  # type: ignore[reportMissingImports]
 
 
 class Base(DeclarativeBase):
@@ -200,3 +201,24 @@ class EvalRun(Base):
     field_accuracy_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     auto_post_rate: Mapped[float | None] = mapped_column(nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
+
+
+class QBOToken(Base):
+    """Single-row store for the connected QBO company tokens."""
+
+    __tablename__ = "qbo_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, default=1)
+    realm_id: Mapped[str] = mapped_column(String(64))
+    access_token: Mapped[str] = mapped_column(Text)
+    refresh_token: Mapped[str] = mapped_column(Text)
+    access_token_expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    refresh_token_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )

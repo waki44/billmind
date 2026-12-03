@@ -30,11 +30,17 @@ class _Exec:
 
 
 class FakeGmailService:
-    """Minimal stand-in for the Gmail API surface gmail_client uses."""
+    """Minimal stand-in for the Gmail API surface gmail_client uses.
 
-    def __init__(self):
+    ``suffix`` makes the message IDs unique per test run: sync dedupes on
+    (message_id, filename), and the shared test DB persists between runs
+    on the builder's PC, so fixed IDs would make the first sync of a
+    re-run create nothing.
+    """
+
+    def __init__(self, suffix=""):
         self._messages = {
-            "msg1": {
+            f"msg1{suffix}": {
                 "payload": {
                     "parts": [
                         {
@@ -44,7 +50,7 @@ class FakeGmailService:
                     ]
                 }
             },
-            "msg2": {
+            f"msg2{suffix}": {
                 "payload": {
                     "parts": [
                         {"filename": "po-55.pdf", "body": {"attachmentId": "att2"}},
@@ -84,8 +90,8 @@ class FakeGmailService:
 FakeGmailService.get = FakeGmailService.get  # messages().get stays as-is
 
 
-def _fake_service(monkeypatch):
-    fake = FakeGmailService()
+def _fake_service(monkeypatch, suffix=""):
+    fake = FakeGmailService(suffix=suffix)
 
     class _Attachments:
         def get(self, userId, messageId, id):
@@ -106,22 +112,18 @@ def _db():
 
 
 def test_sync_creates_documents_and_dedupes(tmp_path, monkeypatch):
+    import uuid
+
     from app.config import settings
 
     monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
-    _fake_service(monkeypatch)
-
-    # The shared test DB persists between runs (bind-mounted on the
-    # builder's PC), so clear this test's own rows first — the counts
-    # below must not depend on leftovers from an earlier run.
-    db = SessionLocal()
-    try:
-        db.query(models.Document).filter(
-            models.Document.message_id.in_(["msg1", "msg2"])
-        ).delete(synchronize_session=False)
-        db.commit()
-    finally:
-        db.close()
+    # Unique message IDs per run — the shared test DB persists between
+    # runs, and sync dedupes on (message_id, filename), so fixed IDs
+    # would make a re-run's first sync create nothing. (Deleting the old
+    # rows instead breaks FK constraints on PostgreSQL.)
+    suffix = "-" + uuid.uuid4().hex[:8]
+    msg_ids = [f"msg1{suffix}", f"msg2{suffix}"]
+    _fake_service(monkeypatch, suffix=suffix)
 
     with TestClient(app) as client:
         r = client.post("/ingest/gmail/sync")
@@ -139,15 +141,15 @@ def test_sync_creates_documents_and_dedupes(tmp_path, monkeypatch):
 
     db = SessionLocal()
     try:
-        # Scope to this test's messages — the shared test DB may hold
+        # Scope to this run's messages — the shared test DB may hold
         # gmail documents from other runs/tests.
         docs = (
             db.query(models.Document)
-            .filter(models.Document.message_id.in_(["msg1", "msg2"]))
+            .filter(models.Document.message_id.in_(msg_ids))
             .all()
         )
         assert len(docs) == 3
-        assert {d.message_id for d in docs} == {"msg1", "msg2"}
+        assert {d.message_id for d in docs} == set(msg_ids)
         assert all(d.status == "received" for d in docs)
         for d in docs:
             assert Path(d.file_path).exists()

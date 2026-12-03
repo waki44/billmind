@@ -94,8 +94,16 @@ def test_ocr_stage_on_image(tmp_path, monkeypatch):
     # is exercised deterministically in every environment.
     monkeypatch.setattr(extract_module, "_run_vision", lambda path: None)
 
-    img = Image.new("RGB", (1200, 500), "white")
-    ImageDraw.Draw(img).multiline_text((40, 40), INVOICE_TEXT, fill="black", spacing=8)
+    # Render big and clean: PIL's tiny default bitmap font is not
+    # reliably readable by tesseract (the total gets lost), which made
+    # this test depend on the vision stage rescuing it.
+    from PIL import ImageFont
+
+    img = Image.new("RGB", (1700, 800), "white")
+    ImageDraw.Draw(img).multiline_text(
+        (50, 50), INVOICE_TEXT, fill="black", spacing=14,
+        font=ImageFont.load_default(size=34),
+    )
     png = tmp_path / "scan.png"
     img.save(png)
     r = extract_fields(str(png))

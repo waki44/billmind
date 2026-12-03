@@ -119,12 +119,21 @@ def test_no_po_verdict():
 
 
 def test_duplicate_detection():
+    import uuid
+
+    # Unique invoice numbers per run: the shared test DB persists
+    # between runs, so fixed numbers would make a re-run's "third"
+    # extraction an exact duplicate of a leftover row from the
+    # previous run.
+    suffix = uuid.uuid4().hex[:8]
     db, _, _ = _fixtures()
     try:
-        first = _extraction(db, "1180.00", "PO-77", number="INV-DUP-1")
-        second = _extraction(db, "1180.00", "PO-77", number="INV-DUP-1")
+        first = _extraction(db, "1180.00", "PO-77", number=f"INV-DUP-{suffix}")
+        second = _extraction(db, "1180.00", "PO-77", number=f"INV-DUP-{suffix}")
         assert is_duplicate(second, db) is True
-        third = _extraction(db, "1180.00", "PO-77", number="INV-DUP-2")
+        # A genuinely different number (fuzzy similarity well under the
+        # duplicate threshold) with the same total/vendor is NOT a dup.
+        third = _extraction(db, "1180.00", "PO-77", number=f"INV-OTHER-{suffix}")
         assert is_duplicate(third, db) is False
         assert first.id != second.id
     finally:

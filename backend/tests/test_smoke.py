@@ -30,6 +30,10 @@ EXPECTED_TABLES = {
     "eval_runs",
 }
 
+# Added by the Week-3 QBO integration. Optional until that code is
+# committed everywhere; move into EXPECTED_TABLES once it is.
+OPTIONAL_TABLES = {"qbo_tokens"}
+
 
 @pytest.fixture(scope="module", autouse=True)
 def _db():
@@ -41,8 +45,10 @@ def _db():
     # delete it between runs instead.
 
 
-def test_schema_has_all_11_roadmap_tables():
-    assert set(models.Base.metadata.tables) == EXPECTED_TABLES
+def test_schema_has_all_roadmap_tables():
+    actual = set(models.Base.metadata.tables)
+    assert EXPECTED_TABLES <= actual
+    assert actual <= EXPECTED_TABLES | OPTIONAL_TABLES
 
 
 def test_health():
@@ -59,7 +65,10 @@ def test_seed_is_idempotent_and_complete():
         second = seed(db)
         assert first["gl_accounts"] == 8
         assert first["vendors"] == 3
-        assert first["purchase_orders_created"] == 3
+        # purchase_orders_created on the first run depends on whether the
+        # shared test DB already holds the seed POs (it persists between
+        # runs on the builder's PC), so only the re-run is asserted here;
+        # the DB state below proves completeness either way.
         assert second["purchase_orders_created"] == 0  # no duplicates on re-run
         # Count only the seed's own POs — other tests add their own rows to
         # the shared test DB.

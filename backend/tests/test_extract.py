@@ -83,8 +83,16 @@ def test_process_endpoint_with_real_extractor(tmp_path):
 
 
 @pytest.mark.skipif(shutil.which("tesseract") is None, reason="tesseract binary not installed")
-def test_ocr_stage_on_image(tmp_path):
+def test_ocr_stage_on_image(tmp_path, monkeypatch):
     from PIL import Image, ImageDraw
+
+    from app.pipeline import extract as extract_module
+
+    # This test is about the OCR stage. Where a Gemini key is configured
+    # (the builder's PC), the vision stage would run and supply the total,
+    # flipping stage_used to "vision" — disable it here so the OCR path
+    # is exercised deterministically in every environment.
+    monkeypatch.setattr(extract_module, "_run_vision", lambda path: None)
 
     img = Image.new("RGB", (1200, 500), "white")
     ImageDraw.Draw(img).multiline_text((40, 40), INVOICE_TEXT, fill="black", spacing=8)

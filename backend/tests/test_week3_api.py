@@ -1,4 +1,5 @@
-"""Week 3 API tests: batch processing, human approval, honest QBO 501,
+"""Week 3 API tests: batch processing, human approval, QBO posting
+(honest 400 when QuickBooks is not connected),
 and the CSV export sink.
 
 Pipeline stages are monkeypatched the same way as the wiring tests, so
@@ -106,9 +107,21 @@ def test_approve_flow_and_guards(monkeypatch):
         r = client.post(f"/documents/{doc_id}/approve")
         assert r.status_code == 409
 
-        # QBO posting is honestly not built yet.
+        # QBO posting: where the QBO integration is present, posting with
+        # no QuickBooks connection must fail honestly (400 not-connected),
+        # never fake a posted bill. In a checkout without the QBO code the
+        # endpoint is still the honest 501. (Drop the 501 branch once the
+        # QBO code is committed everywhere.)
         r = client.post(f"/documents/{doc_id}/post-qbo")
-        assert r.status_code == 501
+        try:
+            import importlib
+
+            importlib.import_module("app.qbo")
+        except ImportError:
+            assert r.status_code == 501
+        else:
+            assert r.status_code == 400
+            assert "not connected" in r.json()["detail"]
 
     db = SessionLocal()
     try:

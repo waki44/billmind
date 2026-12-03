@@ -111,6 +111,18 @@ def test_sync_creates_documents_and_dedupes(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "upload_dir", str(tmp_path))
     _fake_service(monkeypatch)
 
+    # The shared test DB persists between runs (bind-mounted on the
+    # builder's PC), so clear this test's own rows first — the counts
+    # below must not depend on leftovers from an earlier run.
+    db = SessionLocal()
+    try:
+        db.query(models.Document).filter(
+            models.Document.message_id.in_(["msg1", "msg2"])
+        ).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
+
     with TestClient(app) as client:
         r = client.post("/ingest/gmail/sync")
         assert r.status_code == 200
@@ -127,7 +139,13 @@ def test_sync_creates_documents_and_dedupes(tmp_path, monkeypatch):
 
     db = SessionLocal()
     try:
-        docs = db.query(models.Document).filter_by(source="gmail").all()
+        # Scope to this test's messages — the shared test DB may hold
+        # gmail documents from other runs/tests.
+        docs = (
+            db.query(models.Document)
+            .filter(models.Document.message_id.in_(["msg1", "msg2"]))
+            .all()
+        )
         assert len(docs) == 3
         assert {d.message_id for d in docs} == {"msg1", "msg2"}
         assert all(d.status == "received" for d in docs)

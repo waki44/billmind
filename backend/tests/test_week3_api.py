@@ -107,21 +107,11 @@ def test_approve_flow_and_guards(monkeypatch):
         r = client.post(f"/documents/{doc_id}/approve")
         assert r.status_code == 409
 
-        # QBO posting: where the QBO integration is present, posting with
-        # no QuickBooks connection must fail honestly (400 not-connected),
-        # never fake a posted bill. In a checkout without the QBO code the
-        # endpoint is still the honest 501. (Drop the 501 branch once the
-        # QBO code is committed everywhere.)
+        # QBO posting with no QuickBooks connection must fail honestly
+        # (400 not-connected), never fake a posted bill.
         r = client.post(f"/documents/{doc_id}/post-qbo")
-        try:
-            import importlib
-
-            importlib.import_module("app.qbo")
-        except ImportError:
-            assert r.status_code == 501
-        else:
-            assert r.status_code == 400
-            assert "not connected" in r.json()["detail"]
+        assert r.status_code == 400
+        assert "not connected" in r.json()["detail"]
 
     db = SessionLocal()
     try:

@@ -28,11 +28,8 @@ EXPECTED_TABLES = {
     "matches",
     "review_actions",
     "eval_runs",
+    "qbo_tokens",  # Week-3 QBO integration
 }
-
-# Added by the Week-3 QBO integration. Optional until that code is
-# committed everywhere; move into EXPECTED_TABLES once it is.
-OPTIONAL_TABLES = {"qbo_tokens"}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -46,9 +43,7 @@ def _db():
 
 
 def test_schema_has_all_roadmap_tables():
-    actual = set(models.Base.metadata.tables)
-    assert EXPECTED_TABLES <= actual
-    assert actual <= EXPECTED_TABLES | OPTIONAL_TABLES
+    assert set(models.Base.metadata.tables) == EXPECTED_TABLES
 
 
 def test_health():

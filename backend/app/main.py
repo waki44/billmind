@@ -39,3 +39,17 @@ app.include_router(benchmark.router)
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok", "service": "billmind"}
+
+
+@app.get("/gl-accounts")
+def gl_accounts() -> list[dict]:
+    """The chart of accounts, so the UI can show GL codes + names (not just ids)."""
+    from .db import SessionLocal
+    from .models import GLAccount
+
+    db = SessionLocal()
+    try:
+        rows = db.query(GLAccount).order_by(GLAccount.code).all()
+        return [{"id": r.id, "code": r.code, "name": r.name} for r in rows]
+    finally:
+        db.close()

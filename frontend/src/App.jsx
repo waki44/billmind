@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
 
 const API = "http://localhost:8000";
@@ -21,6 +21,15 @@ const STATUS_LABEL = {
   extracted: "Read",
   received: "Waiting",
   rejected: "Rejected",
+};
+
+const STATUS_TONE = {
+  review: "warn",
+  auto_drafted: "success",
+  approved: "primary",
+  extracted: "muted",
+  received: "muted",
+  rejected: "danger",
 };
 
 const STAGE_LABEL = { text: "PDF text", ocr: "Scan (OCR)", vision: "AI vision" };
@@ -69,55 +78,71 @@ const I = {
   ),
 };
 
-function Rosette({ className = "", size = 38 }) {
-  const petals = Array.from({ length: 12 }, (_, i) => i * 30);
-  return (
-    <svg className={className} width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">
-      {petals.map((a) => (
-        <ellipse key={a} cx="50" cy="26" rx="11" ry="24" transform={`rotate(${a} 50 50)`} />
-      ))}
-      <circle cx="50" cy="50" r="7" />
-    </svg>
-  );
+/* Animated count-up for KPI cards */
+function CountUp({ value }) {
+  const [shown, setShown] = useState(0);
+  const prev = useRef(0);
+  useEffect(() => {
+    const from = prev.current;
+    const to = value;
+    if (from === to) return;
+    const start = performance.now();
+    const dur = 650;
+    let raf;
+    const tick = (t) => {
+      const p = Math.min(1, (t - start) / dur);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setShown(Math.round(from + (to - from) * eased));
+      if (p < 1) raf = requestAnimationFrame(tick);
+      else prev.current = to;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value]);
+  return <>{shown}</>;
 }
 
 /* Confidence ring with a tick at the 85% auto-draft line */
-function Ring({ conf, big = false }) {
-  if (conf === null || conf === undefined) return null;
-  const size = big ? 104 : 44;
-  const sw = big ? 8 : 4.5;
+function ConfidenceRing({ value, size = 44, big = false }) {
+  if (value === null || value === undefined) return null;
+  const pct = Math.round(value * 100);
+  const sw = big ? 7 : 3.5;
   const r = (size - sw) / 2;
-  const c = 2 * Math.PI * r;
-  const tone = conf >= GATE ? "pass" : conf >= 0.5 ? "warn" : "fail";
+  const circ = 2 * Math.PI * r;
+  const offset = circ - (pct / 100) * circ;
+  const color = pct >= 85 ? "var(--success)" : pct >= 60 ? "var(--warn)" : "var(--danger)";
   const gateAngle = (-90 + GATE * 360) * (Math.PI / 180);
-  const gx1 = size / 2 + (r - sw * 0.9) * Math.cos(gateAngle);
-  const gy1 = size / 2 + (r - sw * 0.9) * Math.sin(gateAngle);
-  const gx2 = size / 2 + (r + sw * 0.9) * Math.cos(gateAngle);
-  const gy2 = size / 2 + (r + sw * 0.9) * Math.sin(gateAngle);
+  const gx1 = size / 2 + (r - sw) * Math.cos(gateAngle);
+  const gy1 = size / 2 + (r - sw) * Math.sin(gateAngle);
+  const gx2 = size / 2 + (r + sw) * Math.cos(gateAngle);
+  const gy2 = size / 2 + (r + sw) * Math.sin(gateAngle);
   return (
-    <span className={`ring ring--${tone} ${big ? "ring--big" : ""}`} style={{ width: size, height: size }}>
+    <div className={`conf-ring ${big ? "conf-ring--big" : ""}`} style={{ width: size, height: size }} title={`${pct}% confidence`}>
       <svg width={size} height={size}>
-        <circle className="ring__track" cx={size / 2} cy={size / 2} r={r} strokeWidth={sw} />
+        <circle className="track" cx={size / 2} cy={size / 2} r={r} />
         <circle
-          className="ring__value"
+          className="progress"
           cx={size / 2}
           cy={size / 2}
           r={r}
-          strokeWidth={sw}
-          style={{
-            "--circ": c,
-            strokeDasharray: c,
-            strokeDashoffset: c * (1 - conf),
-            transform: "rotate(-90deg)",
-            transformOrigin: "center",
-          }}
+          stroke={color}
+          strokeDasharray={circ}
+          strokeDashoffset={offset}
         />
-        <line className="ring__gate" x1={gx1} y1={gy1} x2={gx2} y2={gy2} />
+        <line className="gate-tick" x1={gx1} y1={gy1} x2={gx2} y2={gy2} />
       </svg>
-      <span className="ring__num">
-        {Math.round(conf * 100)}
+      <span className="conf-value">
+        {pct}
         {big && <small>%</small>}
       </span>
+    </div>
+  );
+}
+
+function StatusChip({ status }) {
+  return (
+    <span className={`chip chip-${STATUS_TONE[status] || "muted"}`}>
+      {STATUS_LABEL[status] || status?.replace("_", " ")}
     </span>
   );
 }
@@ -188,10 +213,8 @@ export default function App() {
   const [sheetOpen, setSheetOpen] = useState(false);
   const armTimer = useRef(null);
   const dragCount = useRef(0);
-  const tabRefs = useRef({});
-  const pillRef = useRef(null);
 
-  function toast(title, sub = "", tone = "ok") {
+  function toast(title, sub = "", tone = "success") {
     const id = Date.now() + Math.random();
     setToasts((t) => [...t, { id, title, sub, tone }]);
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200);
@@ -250,17 +273,6 @@ export default function App() {
     return () => clearInterval(t);
   }, []);
 
-  /* sliding tab pill */
-  useLayoutEffect(() => {
-    const el = tabRefs.current[tab || "all"];
-    const pill = pillRef.current;
-    if (el && pill) {
-      pill.style.transform = `translate(${el.offsetLeft}px, ${el.offsetTop}px)`;
-      pill.style.width = `${el.offsetWidth}px`;
-      pill.style.height = `${el.offsetHeight}px`;
-    }
-  }, [tab, docs]);
-
   const openDoc = useCallback(async (id) => {
     setSelected(id);
     setDetail(null);
@@ -301,8 +313,7 @@ export default function App() {
       );
       const fresh = await loadDocs();
       await loadCounts();
-      // Auto-advance: move to the next document in this list on its own,
-      // so the reviewer never has to click "next" after a decision.
+      // Auto-advance: move to the next document in this list on its own.
       const stillThere = fresh.findIndex((d) => d.id === selected);
       const next =
         stillThere >= 0
@@ -318,7 +329,7 @@ export default function App() {
         }
       }, 1100);
     } catch (e) {
-      toast(`${action} failed`, e.message, "fail");
+      toast(`${action} failed`, e.message, "error");
     } finally {
       setBusy("");
     }
@@ -334,7 +345,7 @@ export default function App() {
       if (!r.ok) throw new Error(`API ${r.status}`);
       toast("Correction logged", "The original reading stays on record.");
     } catch (e) {
-      toast("Correction failed", e.message, "fail");
+      toast("Correction failed", e.message, "error");
     }
   }
 
@@ -350,7 +361,7 @@ export default function App() {
       toast(`Uploaded ${file.name}`, `Saved as document #${doc.id}. Now press Process.`);
       await Promise.all([loadDocs(), loadCounts()]);
     } catch (err) {
-      toast("Upload failed", err.message, "fail");
+      toast("Upload failed", err.message, "error");
     } finally {
       setBusy("");
     }
@@ -367,7 +378,7 @@ export default function App() {
       );
       await Promise.all([loadDocs(), loadCounts()]);
     } catch (e) {
-      toast("Process failed", e.message, "fail");
+      toast("Process failed", e.message, "error");
     } finally {
       setBusy("");
     }
@@ -382,7 +393,7 @@ export default function App() {
       toast("Gmail sync done", "New attachments are waiting under Received.");
       await Promise.all([loadDocs(), loadCounts()]);
     } catch (e) {
-      toast("Gmail sync failed", e.message, "fail");
+      toast("Gmail sync failed", e.message, "error");
     } finally {
       setBusy("");
     }
@@ -536,24 +547,26 @@ export default function App() {
 
   const pendingCount = counts.received || 0;
   const totalDocs = counts.total || 0;
-  const statBar = (n) => (totalDocs ? n / totalDocs : 0);
 
   return (
     <div className="app">
-      <header className="top">
+      <header className="header">
         <div className="brand">
-          <Rosette className="mark" size={38} />
-          <h1>BillMind</h1>
+          <div className="logo">B</div>
+          <div>
+            <h1>BillMind</h1>
+            <span className="tagline">Intelligent AP</span>
+          </div>
           <span className={`conn ${apiUp ? "conn--up" : apiUp === false ? "conn--down" : ""}`}>
             {apiUp ? "API connected" : apiUp === false ? "API offline" : "Connecting…"}
           </span>
         </div>
         <div className="actions">
-          <button className="btn btn--quiet" onClick={syncGmail} disabled={busy === "sync"}>
+          <button className="btn ghost" onClick={syncGmail} disabled={busy === "sync"}>
             {I.mail} Sync Gmail
           </button>
-          <label className="btn btn--quiet">
-            {I.upload} Upload invoice
+          <label className="btn ghost">
+            {I.upload} Upload
             <input
               type="file"
               accept=".pdf,.png,.jpg,.jpeg"
@@ -564,163 +577,123 @@ export default function App() {
               }}
             />
           </label>
-          <a className="btn btn--quiet" href={`${API}/documents/export.csv`}>
+          <button className="btn primary" onClick={processPending} disabled={busy === "process"}>
+            {I.bolt} {busy === "process" ? "Processing…" : `Process ${pendingCount} pending`}
+          </button>
+          <a className="btn ghost" href={`${API}/documents/export.csv`}>
             {I.download} Export CSV
           </a>
-          <button
-            className={`btn btn--primary ${busy === "process" ? "is-busy" : ""}`}
-            onClick={processPending}
-            disabled={busy === "process"}
-          >
-            <span className={busy === "process" ? "spin" : ""}>{I.bolt}</span>
-            {busy === "process" ? "Processing…" : `Process ${pendingCount} pending`}
-          </button>
         </div>
       </header>
 
+      <section className="kpi-row">
+        {[
+          { label: "Needs review", value: counts.review || 0, tone: "warn", tabKey: "review" },
+          { label: "Auto-drafted", value: counts.auto_drafted || 0, tone: "success", tabKey: "auto_drafted" },
+          { label: "Approved", value: counts.approved || 0, tone: "primary", tabKey: "approved" },
+          { label: "All documents", value: totalDocs, tone: "muted", tabKey: "" },
+        ].map((k, i) => (
+          <button
+            key={k.label}
+            className={`kpi-card tone-${k.tone} ${tab === k.tabKey ? "is-active" : ""}`}
+            style={{ animationDelay: `${i * 70}ms` }}
+            onClick={() => setTab(k.tabKey)}
+          >
+            <div className="kpi-value"><CountUp value={k.value} /></div>
+            <div className="kpi-label">{k.label}</div>
+          </button>
+        ))}
+      </section>
+
+      <div className="tabs">
+        {TABS.map((t) => (
+          <button
+            key={t.key || "all"}
+            className={`tab ${tab === t.key ? "active" : ""}`}
+            onClick={() => setTab(t.key)}
+          >
+            {t.label}
+            <span className="tab-count">{t.key ? counts[t.key] || 0 : totalDocs}</span>
+          </button>
+        ))}
+      </div>
+
       {error && (
-        <div className="banner">
+        <div className="banner error">
           <span>{error}</span>
           <button onClick={() => { loadDocs(); loadCounts(); }}>Retry</button>
         </div>
       )}
 
-      <section className="stats">
-        <button className={`stat stat--warn ${tab === "review" ? "is-active" : ""}`} onClick={() => setTab("review")}>
-          <span className="stat__num">{counts.review || 0}</span>
-          <span className="stat__label">Needs review</span>
-          <span className="stat__bar"><i style={{ transform: `scaleX(${statBar(counts.review || 0)})` }} /></span>
-        </button>
-        <button className={`stat stat--info ${tab === "auto_drafted" ? "is-active" : ""}`} onClick={() => setTab("auto_drafted")}>
-          <span className="stat__num">{counts.auto_drafted || 0}</span>
-          <span className="stat__label">Auto-drafted</span>
-          <span className="stat__bar"><i style={{ transform: `scaleX(${statBar(counts.auto_drafted || 0)})` }} /></span>
-        </button>
-        <button className={`stat stat--pass ${tab === "approved" ? "is-active" : ""}`} onClick={() => setTab("approved")}>
-          <span className="stat__num">{counts.approved || 0}</span>
-          <span className="stat__label">Approved</span>
-          <span className="stat__bar"><i style={{ transform: `scaleX(${statBar(counts.approved || 0)})` }} /></span>
-        </button>
-        <button className={`stat ${tab === "" ? "is-active" : ""}`} onClick={() => setTab("")}>
-          <span className="stat__num">{totalDocs}</span>
-          <span className="stat__label">All documents</span>
-          <span className="stat__bar"><i style={{ transform: "scaleX(1)" }} /></span>
-        </button>
-      </section>
-
-      <div className="workspace">
-        <aside className={`queue ${busy === "process" ? "is-scanning" : ""}`}>
-          <div className="tabs">
-            <div className="tabs__track">
-              <span className="tabs__pill" ref={pillRef} />
-              {TABS.map((t) => (
-                <button
-                  key={t.key || "all"}
-                  ref={(el) => (tabRefs.current[t.key || "all"] = el)}
-                  className="tabs__tab"
-                  aria-pressed={tab === t.key}
-                  onClick={() => setTab(t.key)}
-                >
-                  {t.label}
-                  <span className="tabs__count">{t.key ? counts[t.key] || 0 : totalDocs}</span>
-                </button>
-              ))}
-            </div>
-          </div>
-
+      <main className="main">
+        <aside className={`list-panel ${busy === "process" ? "is-scanning" : ""}`}>
           {loading ? (
-            <div className="skeletons">
-              {[0, 1, 2, 3, 4].map((i) => (
-                <div key={i} className="skeleton" style={{ "--i": i }} />
-              ))}
-            </div>
+            Array.from({ length: 6 }).map((_, i) => (
+              <div key={i} className="doc-card skeleton" style={{ animationDelay: `${i * 80}ms` }} />
+            ))
           ) : docs.length === 0 ? (
             <div className="empty">
-              <Rosette className="rosette" size={120} />
-              <h3>All clear here</h3>
-              <p>Nothing is waiting in this list.</p>
+              <div className="empty-icon">✓</div>
+              <p>All clear — nothing in this queue</p>
             </div>
           ) : (
-            <ul className="list">
-              {docs.map((d, i) => (
-                <li key={d.id} style={{ "--i": Math.min(i, 12) }}>
-                  <button
-                    className={`row ${selected === d.id ? "is-selected" : ""}`}
-                    onClick={() => openDoc(d.id)}
-                  >
-                    <Ring conf={d.confidence} />
-                    <span className="row__main">
-                      <span className="row__name">{fileName(d.file_path)}</span>
-                      <span className="row__sub">
-                        <span>{d.doc_type || "unclassified"}</span>
-                        <span>{fmtDate(d.created_at)}</span>
-                      </span>
-                    </span>
-                    <span
-                      className={`chip ${
-                        d.status === "approved" || d.status === "auto_drafted"
-                          ? "chip--pass"
-                          : d.status === "review"
-                            ? "chip--warn"
-                            : d.status === "rejected"
-                              ? "chip--fail"
-                              : "chip--info"
-                      }`}
-                    >
-                      {STATUS_LABEL[d.status] || d.status}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
+            docs.map((d, i) => (
+              <button
+                key={d.id}
+                className={`doc-card rise ${selected === d.id ? "selected" : ""}`}
+                style={{ animationDelay: `${Math.min(i, 12) * 45}ms` }}
+                onClick={() => openDoc(d.id)}
+              >
+                <div className="doc-top">
+                  <span className="doc-source">{d.source}</span>
+                  <StatusChip status={d.status} />
+                </div>
+                <div className="doc-name">{fileName(d.file_path) || `Doc #${d.id}`}</div>
+                <div className="doc-meta">
+                  <span>{d.doc_type || "unclassified"}</span>
+                  <span>{fmtDate(d.created_at)}</span>
+                  <span className="doc-ring">
+                    <ConfidenceRing value={d.confidence} size={38} />
+                  </span>
+                </div>
+              </button>
+            ))
           )}
-
-          <div className="queue__keys">
+          <div className="list-keys">
             <kbd>J</kbd> <kbd>K</kbd> move <kbd>A</kbd> approve <kbd>R</kbd> reject
           </div>
         </aside>
 
-        <section className={`sheet ${sheetOpen ? "is-open" : ""}`}>
+        <section className={`detail-panel ${sheetOpen ? "is-open" : ""}`}>
           {detailLoading ? (
-            <div className="skeletons">
-              {[0, 1, 2, 3].map((i) => (
-                <div key={i} className="skeleton" style={{ "--i": i, height: 90 }} />
-              ))}
+            <div className="detail-skeleton">
+              <div className="sk-line w60" />
+              <div className="sk-line w40" />
+              <div className="sk-block" />
+              <div className="sk-block" />
             </div>
           ) : !detail ? (
-            <div className="empty empty--tall">
-              <Rosette className="rosette" size={120} />
-              <h3>Pick a document</h3>
-              <p>Click any invoice on the left. You will see what the system read, how sure it is, and what needs your decision.</p>
+            <div className="empty large">
+              <div className="empty-icon">←</div>
+              <p>Select a document to review</p>
+              <small>You will see what the system read, how sure it is, and what needs your decision.</small>
             </div>
           ) : (
-            <div className="detail" key={detail.id}>
+            <div className="detail fadein" key={detail.id}>
               <button className="back" onClick={() => setSheetOpen(false)}>
                 {I.back} Back to list
               </button>
 
-              <div className="detail__head">
-                <div className="detail__title">
+              <div className="detail-header">
+                <div>
                   <h2>{ext?.vendor_text || fileName(detail.file_path)}</h2>
-                  <div className="detail__meta">
-                    <span
-                      className={`chip ${
-                        detail.status === "approved" || detail.status === "auto_drafted"
-                          ? "chip--pass"
-                          : detail.status === "review"
-                            ? "chip--warn"
-                            : detail.status === "rejected"
-                              ? "chip--fail"
-                              : "chip--info"
-                      }`}
-                    >
-                      {STATUS_LABEL[detail.status] || detail.status}
-                    </span>
-                    <span className="muted">{fileName(detail.file_path)}</span>
+                  <div className="sub">
+                    <StatusChip status={detail.status} />
+                    <span>{fileName(detail.file_path)}</span>
                   </div>
                 </div>
                 <div className="score">
-                  <Ring conf={conf} big />
+                  <ConfidenceRing value={conf} size={76} big />
                   <span>Confidence</span>
                 </div>
               </div>
@@ -728,7 +701,7 @@ export default function App() {
               {flags.length > 0 && (
                 <div className="flags">
                   {flags.map((f, i) => (
-                    <span key={i} className={`flags__item flags__item--${f.tone}`} style={{ "--i": i }}>
+                    <span key={i} className={`flag flag--${f.tone}`} style={{ animationDelay: `${i * 70 + 120}ms` }}>
                       {I.alert} {f.text}
                     </span>
                   ))}
@@ -738,9 +711,9 @@ export default function App() {
               <ol className="pipe">
                 {PIPE.map((name, i) => (
                   <li key={name} className={ext ? "is-done" : ""} style={{ "--i": i }}>
-                    <span className="pipe__dot">{ext ? I.check : ""}</span>
-                    <span className="pipe__name">{name}</span>
-                    <span className="pipe__note">{pipeNotes[i]}</span>
+                    <span className="pipe-dot">{ext ? I.check : ""}</span>
+                    <span className="pipe-name">{name}</span>
+                    <span className="pipe-note">{pipeNotes[i]}</span>
                   </li>
                 ))}
               </ol>
@@ -754,32 +727,32 @@ export default function App() {
                     <Field label="Due date" field="due_date" value={ext.due_date} display={fmtDate(ext.due_date)} onCorrect={correct} />
                   </div>
 
-                  <div className={`proof ${totalsOk === false ? "proof--fail" : ""}`}>
-                    <div className="proof__head">
+                  <div className={`totals-gate ${totalsOk ? "pass" : "fail"}`}>
+                    <div className="gate-head">
                       <h3>Totals check</h3>
-                      <span className="proof__currency">{ext.currency || ""}</span>
-                      <span className="proof__verdict">
+                      <span className="gate-currency">{ext.currency || ""}</span>
+                      <span className="gate-verdict">
                         {totalsOk ? <>{I.check} Adds up</> : <>{I.alert} Blocked from auto-post</>}
                       </span>
                     </div>
-                    <div className="proof__sum">
-                      <div className="field">
-                        <span className="field__label">Subtotal</span>
-                        <span className="field__value">{money(ext.subtotal)}</span>
+                    <div className="gate-sum">
+                      <div className="gate-num">
+                        <span>Subtotal</span>
+                        <strong>{money(ext.subtotal)}</strong>
                       </div>
-                      <span className="proof__op">+</span>
-                      <div className="field">
-                        <span className="field__label">Tax</span>
-                        <span className="field__value">{money(ext.tax)}</span>
+                      <span className="gate-op">+</span>
+                      <div className="gate-num">
+                        <span>Tax</span>
+                        <strong>{money(ext.tax)}</strong>
                       </div>
-                      <span className="proof__op proof__op--eq">{totalsOk ? "=" : "≠"}</span>
-                      <div className="field">
-                        <span className="field__label">Total</span>
-                        <span className="field__value">{money(ext.total)}</span>
+                      <span className="gate-op gate-op--eq">{totalsOk ? "=" : "≠"}</span>
+                      <div className="gate-num">
+                        <span>Total</span>
+                        <strong>{money(ext.total)}</strong>
                       </div>
                     </div>
                     {totalsOk === false && (
-                      <p className="proof__why">
+                      <p className="gate-why">
                         Subtotal plus tax is {money(Math.abs(totalsDiff))}{" "}
                         {totalsDiff < 0 ? "less" : "more"} than the total. A person has to review
                         this invoice — it can never post on its own.
@@ -791,24 +764,16 @@ export default function App() {
                     <div className="panel">
                       <h3>Purchase order match</h3>
                       {match ? (
-                        <div className="po">
-                          <div className="po__head">
-                            <span
-                              className={`chip ${
-                                match.verdict === "matched"
-                                  ? "chip--pass"
-                                  : match.verdict === "mismatch"
-                                    ? "chip--fail"
-                                    : "chip--warn"
-                              }`}
-                            >
+                        <>
+                          <div className="po-head">
+                            <span className={`chip chip-${match.verdict === "matched" ? "success" : match.verdict === "mismatch" ? "danger" : "warn"}`}>
                               {(match.verdict || "—").replace("_", " ")}
                             </span>
                             <span className="muted">
                               {match.po_id ? `PO record ${match.po_id}` : "No PO"} · {match.match_type} match
                             </span>
                           </div>
-                          <dl className="po__diffs">
+                          <dl className="po-diffs">
                             <div className={Number(match.qty_diff || 0) !== 0 ? "is-off" : ""}>
                               <dt>Quantity diff</dt>
                               <dd>{match.qty_diff ?? "—"}</dd>
@@ -826,7 +791,7 @@ export default function App() {
                               </dd>
                             </div>
                           </dl>
-                        </div>
+                        </>
                       ) : (
                         <p className="muted">No purchase order was matched to this invoice.</p>
                       )}
@@ -837,10 +802,11 @@ export default function App() {
                       <ul className="signals">
                         {signals.map((s, i) => (
                           <li key={s.label} style={{ "--i": i }}>
-                            <span>{s.label}</span>
+                            <span className="sig-label">{s.label}</span>
                             <span className="meter"><i className={s.tone} style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, s.meter))})` }} /></span>
-                            <span>
-                              <strong>{s.value}</strong> <span className={`dot ${s.tone}`} style={{ display: "inline-block", verticalAlign: "middle", marginLeft: 6 }} />
+                            <span className="sig-value">
+                              <strong>{s.value}</strong>
+                              <span className={`dot ${s.tone}`} />
                             </span>
                           </li>
                         ))}
@@ -850,47 +816,49 @@ export default function App() {
 
                   <div className="lines">
                     <h3>Line items &amp; GL coding</h3>
-                    <table>
-                      <thead>
-                        <tr>
-                          <th>Description</th>
-                          <th className="num">Qty</th>
-                          <th className="num">Unit price</th>
-                          <th className="num">Amount</th>
-                          <th>GL account</th>
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {ext.line_items.map((li, i) => {
-                          const gl = li.predicted_gl_account_id ? glMap[li.predicted_gl_account_id] : null;
-                          return (
-                            <tr key={li.id} style={{ "--i": i }}>
-                              <td className="lines__desc">{li.description}</td>
-                              <td className="num" data-label="Qty">{li.qty ?? "—"}</td>
-                              <td className="num" data-label="Unit price">{money(li.unit_price)}</td>
-                              <td className="num" data-label="Amount">{money(li.amount)}</td>
-                              <td className="lines__gl">
-                                {gl ? (
-                                  <>
-                                    <span className="gl">
-                                      <b>{gl.code}</b> {gl.name}
-                                      {li.gl_confidence !== null && li.gl_confidence !== undefined && (
-                                        <em className={li.gl_confidence >= 0.7 ? "pass" : "warn"}>
-                                          {Math.round(li.gl_confidence * 100)}% sure
-                                        </em>
-                                      )}
-                                    </span>
-                                    {li.gl_reason && <p>{li.gl_reason}</p>}
-                                  </>
-                                ) : (
-                                  <span className="gl"><em className="warn">Needs a GL account</em></span>
-                                )}
-                              </td>
-                            </tr>
-                          );
-                        })}
-                      </tbody>
-                    </table>
+                    <div className="table-wrap">
+                      <table>
+                        <thead>
+                          <tr>
+                            <th>Description</th>
+                            <th className="num">Qty</th>
+                            <th className="num">Unit price</th>
+                            <th className="num">Amount</th>
+                            <th>GL account</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {ext.line_items.map((li, i) => {
+                            const gl = li.predicted_gl_account_id ? glMap[li.predicted_gl_account_id] : null;
+                            return (
+                              <tr key={li.id} style={{ animationDelay: `${i * 60 + 150}ms` }}>
+                                <td className="lines-desc">{li.description}</td>
+                                <td className="num">{li.qty ?? "—"}</td>
+                                <td className="num">{money(li.unit_price)}</td>
+                                <td className="num">{money(li.amount)}</td>
+                                <td className="lines-gl">
+                                  {gl ? (
+                                    <>
+                                      <span className="gl">
+                                        <b>{gl.code}</b> {gl.name}
+                                        {li.gl_confidence !== null && li.gl_confidence !== undefined && (
+                                          <em className={li.gl_confidence >= 0.7 ? "pass" : "warn"}>
+                                            {Math.round(li.gl_confidence * 100)}% sure
+                                          </em>
+                                        )}
+                                      </span>
+                                      {li.gl_reason && <p>{li.gl_reason}</p>}
+                                    </>
+                                  ) : (
+                                    <span className="gl"><em className="warn">Needs a GL account</em></span>
+                                  )}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </>
               ) : (
@@ -901,18 +869,18 @@ export default function App() {
               )}
 
               {detail.bill && (
-                <div className="dock">
-                  <p>{armed ? "Press the same button again to confirm." : dockText}</p>
-                  <div className="dock__actions">
+                <div className="decision-bar">
+                  <div className="hint">{armed ? "Press the same button again to confirm." : dockText}</div>
+                  <div className="btns">
                     <button
-                      className={`btn btn--reject ${armed === "reject" ? "is-armed" : ""}`}
+                      className={`btn danger ${armed === "reject" ? "is-armed" : ""}`}
                       onClick={() => act("reject")}
                       disabled={busy !== ""}
                     >
                       {armed === "reject" ? "Sure? Press again" : "Reject"} <kbd>R</kbd>
                     </button>
                     <button
-                      className={`btn btn--approve ${armed === "approve" ? "is-armed" : ""}`}
+                      className={`btn success ${armed === "approve" ? "is-armed" : ""}`}
                       onClick={() => act("approve")}
                       disabled={busy !== ""}
                     >
@@ -930,23 +898,24 @@ export default function App() {
             </div>
           )}
         </section>
-      </div>
+      </main>
 
       {dragging && (
         <div className="drop">
-          <Rosette className="rosette" size={180} />
+          <div className="drop-logo">B</div>
           Drop the invoice to upload it
         </div>
       )}
 
       <div className="toasts">
         {toasts.map((t) => (
-          <div key={t.id} className={`toast ${t.tone === "fail" ? "toast--fail" : ""}`}>
-            <span className="toast__icon">{t.tone === "fail" ? "!" : I.check}</span>
-            <span>
+          <div key={t.id} className={`toast toast-${t.tone}`}>
+            <span className="toast-icon">{t.tone === "error" ? "!" : I.check}</span>
+            <span className="toast-text">
               <strong>{t.title}</strong>
               {t.sub && <span>{t.sub}</span>}
             </span>
+            <button onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}>×</button>
           </div>
         ))}
       </div>

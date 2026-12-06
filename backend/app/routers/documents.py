@@ -2,9 +2,15 @@
 
 Working today: upload, process (single + batch), list (review queue),
 detail, correct (corrections are logged to review_actions; extractions
-stay immutable), reject, approve (human sign-off), CSV export of
-approved bills. Posting to QuickBooks Online (POST /{id}/post-qbo) is
-an honest 501 until the Intuit integration lands in Week 3.
+stay immutable), reject, approve (human sign-off), treat-as-invoice (a
+human reclassifies a document the classifier got wrong, logged as a
+review action), CSV export of approved bills. Posting to QuickBooks
+Online (POST /{id}/post-qbo) is an honest 501 until the Intuit
+integration lands in Week 3.
+
+No dead-end documents: every document that carries an amount (a total or
+a line item) gets a draft bill and a place in the review queue, whatever
+the classifier called it, and every verdict comes with a stored reason.
 """
 import csv
 import io
@@ -29,7 +35,7 @@ from ..models import (
     ReviewAction,
     Vendor,
 )
-from ..pipeline.classify import classify_document
+from ..pipeline.classify import classify_with_reason
 from ..pipeline.confidence import composite_confidence, totals_reconcile
 from ..pipeline.extract import extract_fields
 from ..pipeline.gl import predict_gl_account
@@ -142,11 +148,65 @@ def process_pending(db: Session = Depends(get_db)):
     return summary
 
 
+# Types that are not invoices but still enter the bill flow when they carry an amount.
+# Purchase orders are deliberately absent: a PO is a commitment, never a payable.
+_BILLABLE_NON_INVOICE_TYPES = ("remittance", "other")
+
+
+def _resolve_vendor_id(extraction: Extraction, db: Session) -> int | None:
+    """Known vendor for the extracted name (normalised match), else None."""
+    if not extraction.vendor_text:
+        return None
+    vendor = (
+        db.query(Vendor)
+        .filter_by(normalised_name=normalise_name(extraction.vendor_text))
+        .first()
+    )
+    return vendor.id if vendor else None
+
+
+def _attach_draft_bill(
+    doc: Document, extraction: Extraction, vendor_id: int | None, db: Session
+) -> dict | None:
+    """Create the draft Bill plus its three-way-match row (Week 2, Day 12).
+
+    Returns the match result, or None until matching.py lands — its stub
+    raises NotImplementedError and the bill is then created without a match
+    row: honest, not faked. Flushes but does not commit.
+    """
+    bill = Bill(document_id=doc.id, vendor_id=vendor_id, status="draft")
+    db.add(bill)
+    db.flush()
+    try:
+        match_result = find_po_for_invoice(extraction, db)
+        db.add(
+            Match(
+                bill_id=bill.id,
+                po_id=match_result.get("po_id"),
+                match_type=match_result.get("match_type") or "none",
+                qty_diff=_to_decimal(match_result.get("qty_diff")),
+                price_diff=_to_decimal(match_result.get("price_diff")),
+                amount_diff=_to_decimal(match_result.get("amount_diff")),
+                verdict=match_result.get("verdict"),
+            )
+        )
+    except NotImplementedError:
+        return None
+    return match_result
+
+
 def _process_document(doc: Document, db: Session) -> None:
     """The pipeline itself: extract -> classify -> GL -> match -> confidence.
 
     Shared by the single-document and batch endpoints. Does not commit;
     the caller owns the transaction.
+
+    Which documents get a draft bill: every invoice (as always), plus any
+    remittance or 'other' document whose extraction has a total or at least
+    one line item — otherwise a misclassified payable would be a dead end
+    with nothing to review or approve. Purchase orders never get a bill.
+    A bill on a non-invoice is a human's call: such a document is forced
+    into the review queue and can never auto-draft, whatever its score.
     """
     fields = extract_fields(doc.file_path)
 
@@ -179,14 +239,7 @@ def _process_document(doc: Document, db: Session) -> None:
     # match means vendor_id None and the predictor leans on history alone.
     # Until gl.py lands, the stub raises NotImplementedError and the GL
     # fields honestly stay empty.
-    vendor_id = None
-    if extraction.vendor_text:
-        vendor = (
-            db.query(Vendor)
-            .filter_by(normalised_name=normalise_name(extraction.vendor_text))
-            .first()
-        )
-        vendor_id = vendor.id if vendor else None
+    vendor_id = _resolve_vendor_id(extraction, db)
     for item in extraction.line_items:
         try:
             pred = predict_gl_account(item.description, vendor_id, db)
@@ -196,34 +249,24 @@ def _process_document(doc: Document, db: Session) -> None:
         item.gl_confidence = pred.get("confidence")
         item.gl_reason = pred.get("reason")
 
-    doc.doc_type = classify_document(doc.file_path, fields.get("raw_text"))
+    verdict = classify_with_reason(doc.file_path, fields.get("raw_text"))
+    doc.doc_type = verdict.doc_type
+    doc.classification_reason = verdict.reason
 
-    # Three-way match + duplicate detection (Week 2, Day 12): invoices become
-    # bills; the match verdict lands on the matches table. A suspected
-    # duplicate goes straight to the review queue. Until matching.py lands,
-    # its stubs raise NotImplementedError and the bill is created without a
-    # match row — honest, not faked.
+    has_amount = extraction.total is not None or bool(extraction.line_items)
+    has_bill = doc.doc_type == "invoice" or (
+        doc.doc_type in _BILLABLE_NON_INVOICE_TYPES and has_amount
+    )
+
+    # Three-way match + duplicate detection (Week 2, Day 12): documents that
+    # enter the bill flow become bills; the match verdict lands on the matches
+    # table. A suspected duplicate goes straight to the review queue. Until
+    # matching.py lands, its stubs raise NotImplementedError and the bill is
+    # created without a match row — honest, not faked.
     duplicate = False
     match_result = None
-    if doc.doc_type == "invoice":
-        bill = Bill(document_id=doc.id, vendor_id=vendor_id, status="draft")
-        db.add(bill)
-        db.flush()
-        try:
-            match_result = find_po_for_invoice(extraction, db)
-            db.add(
-                Match(
-                    bill_id=bill.id,
-                    po_id=match_result.get("po_id"),
-                    match_type=match_result.get("match_type") or "none",
-                    qty_diff=_to_decimal(match_result.get("qty_diff")),
-                    price_diff=_to_decimal(match_result.get("price_diff")),
-                    amount_diff=_to_decimal(match_result.get("amount_diff")),
-                    verdict=match_result.get("verdict"),
-                )
-            )
-        except NotImplementedError:
-            pass
+    if has_bill:
+        match_result = _attach_draft_bill(doc, extraction, vendor_id, db)
         try:
             duplicate = bool(is_duplicate(extraction, db))
         except NotImplementedError:
@@ -236,7 +279,7 @@ def _process_document(doc: Document, db: Session) -> None:
     # reconcile can NEVER auto-draft, whatever the score says. Until
     # confidence.py lands, its stubs raise NotImplementedError and the
     # document keeps the pre-confidence status above.
-    if doc.doc_type == "invoice":
+    if has_bill:
         try:
             reconciles = totals_reconcile(
                 extraction.subtotal, extraction.tax, extraction.total
@@ -273,6 +316,12 @@ def _process_document(doc: Document, db: Session) -> None:
                 doc.status = "review"
         except NotImplementedError:
             pass
+
+        # Only a real invoice may auto-draft. A bill on a remittance / 'other'
+        # document needs a human to confirm what it is, so it is forced into
+        # review whatever the score said (or even if scoring is not built yet).
+        if doc.doc_type != "invoice":
+            doc.status = "review"
 
 
 @router.get("", response_model=list[DocumentOut])
@@ -403,6 +452,54 @@ def approve_document(document_id: int, db: Session = Depends(get_db)):
     doc.bill.status = "approved"
     doc.status = "approved"
     db.add(ReviewAction(document_id=doc.id, user_action="approve"))
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+@router.post("/{document_id}/treat-as-invoice", response_model=DocumentDetailOut)
+def treat_as_invoice(document_id: int, db: Session = Depends(get_db)):
+    """Human override: this document is a payable the classifier did not call one.
+
+    Reclassifies to 'invoice' (logged as a review action — the extraction and
+    the classifier's own reason stay untouched), creates the draft bill if
+    there is none, and puts the document in the review queue to approve like
+    any other. Idempotent: an invoice that already has a bill is returned
+    as it is, with nothing logged.
+    """
+    doc = db.get(Document, document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    if doc.doc_type == "invoice" and doc.bill is not None:
+        return doc
+
+    extraction = doc.extraction
+    if extraction is None:
+        raise HTTPException(
+            status_code=409,
+            detail="document has not been processed yet; process it before reclassifying",
+        )
+    if doc.bill is not None and doc.bill.status in ("approved", "posted"):
+        raise HTTPException(
+            status_code=409,
+            detail=f"bill already {doc.bill.status}; cannot reclassify the document",
+        )
+
+    previous = doc.doc_type
+    if previous != "invoice":
+        doc.doc_type = "invoice"
+        db.add(
+            ReviewAction(
+                document_id=doc.id,
+                user_action="correct",
+                field="doc_type",
+                old_value=previous,
+                new_value="invoice",
+            )
+        )
+    if doc.bill is None:
+        _attach_draft_bill(doc, extraction, _resolve_vendor_id(extraction, db), db)
+    doc.status = "review"
     db.commit()
     db.refresh(doc)
     return doc

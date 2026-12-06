@@ -40,7 +40,13 @@ from ..pipeline.confidence import composite_confidence, totals_reconcile
 from ..pipeline.extract import extract_fields
 from ..pipeline.gl import predict_gl_account
 from ..pipeline.matching import find_po_for_invoice, is_duplicate
-from ..schemas import CorrectionIn, DocumentDetailOut, DocumentOut
+from ..schemas import (
+    CorrectionIn,
+    DocumentDetailOut,
+    DocumentOut,
+    LineItemGLIn,
+    LineItemIn,
+)
 from ..textutil import normalise_name
 
 router = APIRouter(prefix="/documents", tags=["documents"])
@@ -500,6 +506,109 @@ def treat_as_invoice(document_id: int, db: Session = Depends(get_db)):
     if doc.bill is None:
         _attach_draft_bill(doc, extraction, _resolve_vendor_id(extraction, db), db)
     doc.status = "review"
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+
+def _assert_editable(doc: Document) -> None:
+    """Approved/posted documents cannot gain new lines or GL edits."""
+    if doc.status in ("approved", "posted") or (
+        doc.bill is not None and doc.bill.status in ("approved", "posted")
+    ):
+        raise HTTPException(
+            status_code=409,
+            detail="This bill is already approved or posted — line items cannot be changed.",
+        )
+
+
+@router.post("/{document_id}/line-items", response_model=DocumentDetailOut)
+def add_line_item(document_id: int, body: LineItemIn, db: Session = Depends(get_db)):
+    """Add a line item by hand when extraction found none (or missed some).
+
+    Creates a new ExtractionLineItem — never edits an existing extracted row.
+    When the user picks a GL account, confidence is 1.0 and the reason records
+    that it was set manually. Logs a ReviewAction for the audit trail.
+    """
+    doc = db.get(Document, document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    _assert_editable(doc)
+    if doc.extraction is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Document has not been processed yet — process it before adding line items.",
+        )
+
+    if body.gl_account_id is not None and db.get(GLAccount, body.gl_account_id) is None:
+        raise HTTPException(status_code=422, detail="GL account not found")
+
+    item = ExtractionLineItem(
+        extraction_id=doc.extraction.id,
+        description=body.description.strip(),
+        qty=_to_decimal(body.qty),
+        unit_price=_to_decimal(body.unit_price),
+        amount=_to_decimal(body.amount),
+        predicted_gl_account_id=body.gl_account_id,
+        gl_confidence=1.0 if body.gl_account_id is not None else None,
+        gl_reason="Added manually by user",
+    )
+    db.add(item)
+    db.add(
+        ReviewAction(
+            document_id=doc.id,
+            user_action="add_line_item",
+            field="line_items",
+            old_value=None,
+            new_value=body.description.strip(),
+        )
+    )
+    db.commit()
+    db.refresh(doc)
+    return doc
+
+
+@router.post("/{document_id}/line-items/{item_id}/gl", response_model=DocumentDetailOut)
+def set_line_item_gl(
+    document_id: int,
+    item_id: int,
+    body: LineItemGLIn,
+    db: Session = Depends(get_db),
+):
+    """Set or change the GL account on one line item by hand.
+
+    Does not rewrite the description/qty/amount — only the coding fields.
+    Logs a ReviewAction (user_action=correct, field=gl_account_id).
+    """
+    doc = db.get(Document, document_id)
+    if doc is None:
+        raise HTTPException(status_code=404, detail="document not found")
+    _assert_editable(doc)
+    if doc.extraction is None:
+        raise HTTPException(status_code=409, detail="Document has not been processed yet.")
+
+    item = db.get(ExtractionLineItem, item_id)
+    if item is None or item.extraction_id != doc.extraction.id:
+        raise HTTPException(status_code=404, detail="line item not found on this document")
+
+    if db.get(GLAccount, body.gl_account_id) is None:
+        raise HTTPException(status_code=422, detail="GL account not found")
+
+    old = "" if item.predicted_gl_account_id is None else str(item.predicted_gl_account_id)
+    item.predicted_gl_account_id = body.gl_account_id
+    item.gl_confidence = 1.0
+    item.gl_reason = "Set manually by user"
+
+    db.add(
+        ReviewAction(
+            document_id=doc.id,
+            user_action="correct",
+            field="gl_account_id",
+            old_value=old,
+            new_value=str(body.gl_account_id),
+        )
+    )
     db.commit()
     db.refresh(doc)
     return doc

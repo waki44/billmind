@@ -88,6 +88,10 @@ class Document(Base):
     file_path: Mapped[str] = mapped_column(String(500))
     # invoice / purchase_order / remittance / other — set by the classifier (Week 1, Day 4)
     doc_type: Mapped[str | None] = mapped_column(String(30), nullable=True)
+    # One-line, human-readable why behind doc_type — shown in the review queue so a
+    # document is never a black box. Records what the CLASSIFIER decided; a human
+    # reclassification (treat-as-invoice) is a review_actions row, not an edit here.
+    classification_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     # received / extracted / review / auto_drafted / posted / rejected
     status: Mapped[str] = mapped_column(String(30), default="received", index=True)
     # Composite confidence, 0..1 — set by the judgment layer (Week 2, Day 13-14)

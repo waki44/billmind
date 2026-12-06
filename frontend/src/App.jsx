@@ -34,6 +34,13 @@ const STATUS_TONE = {
 
 const STAGE_LABEL = { text: "PDF text", ocr: "Scan (OCR)", vision: "AI vision" };
 
+const DOC_TYPE_LABEL = {
+  invoice: "Invoice",
+  purchase_order: "Purchase Order",
+  remittance: "Remittance",
+  other: "Other",
+};
+
 function fileName(path) {
   return (path || "").split("/").pop();
 }
@@ -211,6 +218,14 @@ export default function App() {
   const [dragging, setDragging] = useState(false);
   const [apiUp, setApiUp] = useState(null);
   const [sheetOpen, setSheetOpen] = useState(false);
+  const [addingLine, setAddingLine] = useState(false);
+  const [lineForm, setLineForm] = useState({
+    description: "",
+    qty: "",
+    unit_price: "",
+    amount: "",
+    gl_account_id: "",
+  });
   const armTimer = useRef(null);
   const dragCount = useRef(0);
 
@@ -335,6 +350,84 @@ export default function App() {
     }
   }
 
+  async function treatAsInvoice() {
+    if (!selected || busy) return;
+    setBusy("treat");
+    setError("");
+    try {
+      const r = await fetch(`${API}/documents/${selected}/treat-as-invoice`, { method: "POST" });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body.detail || body.message || `API ${r.status}`);
+      // Refresh detail from response so draft bill + review actions appear without reload
+      setDetail(body);
+      toast("Treated as invoice", "Draft bill created — ready for review.");
+      await Promise.all([loadDocs(), loadCounts()]);
+    } catch (e) {
+      // Plain-English backend detail in the existing error banner style
+      setError(e.message || "Could not treat this document as an invoice.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function addLineItem(e) {
+    e?.preventDefault?.();
+    if (!selected || busy) return;
+    const description = (lineForm.description || "").trim();
+    if (!description) {
+      setError("Description is required to add a line item.");
+      return;
+    }
+    setBusy("add-line");
+    setError("");
+    try {
+      const payload = {
+        description,
+        qty: lineForm.qty === "" ? null : Number(lineForm.qty),
+        unit_price: lineForm.unit_price === "" ? null : Number(lineForm.unit_price),
+        amount: lineForm.amount === "" ? null : Number(lineForm.amount),
+        gl_account_id: lineForm.gl_account_id === "" ? null : Number(lineForm.gl_account_id),
+      };
+      const r = await fetch(`${API}/documents/${selected}/line-items`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body.detail || body.message || `API ${r.status}`);
+      setDetail(body);
+      setAddingLine(false);
+      setLineForm({ description: "", qty: "", unit_price: "", amount: "", gl_account_id: "" });
+      toast("Line item added", "Saved on this document.");
+      await Promise.all([loadDocs(), loadCounts()]);
+    } catch (err) {
+      setError(typeof err.message === "string" ? err.message : "Could not add the line item.");
+    } finally {
+      setBusy("");
+    }
+  }
+
+  async function setLineGl(itemId, glAccountId) {
+    if (!selected || busy || !glAccountId) return;
+    setBusy(`gl-${itemId}`);
+    setError("");
+    try {
+      const r = await fetch(`${API}/documents/${selected}/line-items/${itemId}/gl`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ gl_account_id: Number(glAccountId) }),
+      });
+      const body = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(body.detail || body.message || `API ${r.status}`);
+      setDetail(body);
+      toast("GL account updated", "Coding saved.");
+    } catch (err) {
+      setError(typeof err.message === "string" ? err.message : "Could not update the GL account.");
+    } finally {
+      setBusy("");
+    }
+  }
+
   async function correct(field, oldValue, newValue) {
     try {
       const r = await fetch(`${API}/documents/${selected}/correct`, {
@@ -448,6 +541,9 @@ export default function App() {
 
   /* ---------- derived, plain-English readings ---------- */
   const ext = detail?.extraction;
+  const glOptions = Object.values(glMap).sort((a, b) =>
+    String(a.code).localeCompare(String(b.code))
+  );
   const match = detail?.bill?.matches?.[0];
   const conf = detail?.confidence;
   const totalsDiff =
@@ -548,6 +644,10 @@ export default function App() {
   const pendingCount = counts.received || 0;
   const totalDocs = counts.total || 0;
 
+  // Treat-as-invoice: non-invoice docs that still have no bill (old dead-end "Extracted" state)
+  const showTreatAsInvoice =
+    detail && detail.doc_type !== "invoice" && detail.bill == null;
+
   return (
     <div className="app">
       <header className="header">
@@ -621,7 +721,7 @@ export default function App() {
       {error && (
         <div className="banner error">
           <span>{error}</span>
-          <button onClick={() => { loadDocs(); loadCounts(); }}>Retry</button>
+          <button onClick={() => { setError(""); loadDocs(); loadCounts(); }}>Retry</button>
         </div>
       )}
 
@@ -698,6 +798,18 @@ export default function App() {
                 </div>
               </div>
 
+              {/* 1. Classification reason banner — teal design, hidden when null */}
+              {detail.classification_reason && (
+                <div className="banner info" role="status" style={{ marginBottom: "0.85rem" }}>
+                  <span>
+                    System read this as:{" "}
+                    <strong>{DOC_TYPE_LABEL[detail.doc_type] || detail.doc_type || "Unknown"}</strong>
+                    {" — "}
+                    {detail.classification_reason}
+                  </span>
+                </div>
+              )}
+
               {flags.length > 0 && (
                 <div className="flags">
                   {flags.map((f, i) => (
@@ -705,6 +817,23 @@ export default function App() {
                       {I.alert} {f.text}
                     </span>
                   ))}
+                </div>
+              )}
+
+              {/* 2. Treat as invoice — only when not already an invoice and no bill yet */}
+              {showTreatAsInvoice && (
+                <div className="flags" style={{ marginBottom: "0.85rem" }}>
+                  <button
+                    className="btn primary"
+                    onClick={treatAsInvoice}
+                    disabled={busy === "treat"}
+                    aria-busy={busy === "treat"}
+                  >
+                    {busy === "treat" ? "Working…" : "Treat as invoice"}
+                  </button>
+                  <span className="muted" style={{ fontSize: "0.875rem", alignSelf: "center" }}>
+                    This was not classified as an invoice. Treat it as one to create a draft bill for review.
+                  </span>
                 </div>
               )}
 
@@ -815,7 +944,105 @@ export default function App() {
                   </div>
 
                   <div className="lines">
-                    <h3>Line items &amp; GL coding</h3>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
+                      <h3 style={{ margin: 0 }}>Line items &amp; GL coding</h3>
+                      {!addingLine && (
+                        <button
+                          type="button"
+                          className="btn ghost"
+                          onClick={() => setAddingLine(true)}
+                          disabled={busy !== ""}
+                        >
+                          Add item
+                        </button>
+                      )}
+                    </div>
+
+                    {addingLine && (
+                      <form
+                        onSubmit={addLineItem}
+                        className="panel"
+                        style={{ marginTop: "0.75rem", marginBottom: "0.75rem" }}
+                      >
+                        <p className="muted" style={{ marginBottom: "0.65rem", fontSize: "0.875rem" }}>
+                          Extraction found no lines (or missed some). Add what was on the receipt by hand.
+                        </p>
+                        <div className="fields" style={{ gridTemplateColumns: "1fr 1fr" }}>
+                          <label className="field" style={{ gridColumn: "1 / -1" }}>
+                            <span className="field__label">Description</span>
+                            <input
+                              required
+                              value={lineForm.description}
+                              onChange={(e) => setLineForm((f) => ({ ...f, description: e.target.value }))}
+                              placeholder="e.g. Office supplies"
+                              style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
+                            />
+                          </label>
+                          <label className="field">
+                            <span className="field__label">Qty</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={lineForm.qty}
+                              onChange={(e) => setLineForm((f) => ({ ...f, qty: e.target.value }))}
+                              style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
+                            />
+                          </label>
+                          <label className="field">
+                            <span className="field__label">Unit price</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={lineForm.unit_price}
+                              onChange={(e) => setLineForm((f) => ({ ...f, unit_price: e.target.value }))}
+                              style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
+                            />
+                          </label>
+                          <label className="field">
+                            <span className="field__label">Amount</span>
+                            <input
+                              type="number"
+                              step="any"
+                              value={lineForm.amount}
+                              onChange={(e) => setLineForm((f) => ({ ...f, amount: e.target.value }))}
+                              style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
+                            />
+                          </label>
+                          <label className="field">
+                            <span className="field__label">GL account</span>
+                            <select
+                              value={lineForm.gl_account_id}
+                              onChange={(e) => setLineForm((f) => ({ ...f, gl_account_id: e.target.value }))}
+                              style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
+                            >
+                              <option value="">— optional —</option>
+                              {glOptions.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.code} — {g.name}
+                                </option>
+                              ))}
+                            </select>
+                          </label>
+                        </div>
+                        <div className="btns" style={{ marginTop: "0.75rem", display: "flex", gap: "0.5rem" }}>
+                          <button type="submit" className="btn primary" disabled={busy === "add-line"}>
+                            {busy === "add-line" ? "Saving…" : "Save item"}
+                          </button>
+                          <button
+                            type="button"
+                            className="btn ghost"
+                            disabled={busy === "add-line"}
+                            onClick={() => {
+                              setAddingLine(false);
+                              setLineForm({ description: "", qty: "", unit_price: "", amount: "", gl_account_id: "" });
+                            }}
+                          >
+                            Cancel
+                          </button>
+                        </div>
+                      </form>
+                    )}
+
                     <div className="table-wrap">
                       <table>
                         <thead>
@@ -828,6 +1055,13 @@ export default function App() {
                           </tr>
                         </thead>
                         <tbody>
+                          {ext.line_items.length === 0 && !addingLine && (
+                            <tr>
+                              <td colSpan={5} className="muted" style={{ padding: "0.85rem 0.6rem" }}>
+                                No line items yet. Use <strong>Add item</strong> if this was a receipt the system could not split.
+                              </td>
+                            </tr>
+                          )}
                           {ext.line_items.map((li, i) => {
                             const gl = li.predicted_gl_account_id ? glMap[li.predicted_gl_account_id] : null;
                             return (
@@ -837,20 +1071,44 @@ export default function App() {
                                 <td className="num">{money(li.unit_price)}</td>
                                 <td className="num">{money(li.amount)}</td>
                                 <td className="lines-gl">
-                                  {gl ? (
-                                    <>
-                                      <span className="gl">
-                                        <b>{gl.code}</b> {gl.name}
-                                        {li.gl_confidence !== null && li.gl_confidence !== undefined && (
-                                          <em className={li.gl_confidence >= 0.7 ? "pass" : "warn"}>
-                                            {Math.round(li.gl_confidence * 100)}% sure
-                                          </em>
-                                        )}
-                                      </span>
-                                      {li.gl_reason && <p>{li.gl_reason}</p>}
-                                    </>
-                                  ) : (
-                                    <span className="gl"><em className="warn">Needs a GL account</em></span>
+                                  <select
+                                    value={li.predicted_gl_account_id ?? ""}
+                                    disabled={busy === `gl-${li.id}` || busy === "add-line"}
+                                    onChange={(e) => {
+                                      const v = e.target.value;
+                                      if (v) setLineGl(li.id, v);
+                                    }}
+                                    style={{
+                                      width: "100%",
+                                      maxWidth: 260,
+                                      padding: "0.35rem 0.5rem",
+                                      borderRadius: 8,
+                                      border: "1px solid var(--border, #e2e8f0)",
+                                      fontSize: "0.85rem",
+                                    }}
+                                    title="Change GL account"
+                                  >
+                                    <option value="">
+                                      {gl ? `${gl.code} — ${gl.name}` : "Needs a GL account"}
+                                    </option>
+                                    {glOptions.map((g) => (
+                                      <option key={g.id} value={g.id}>
+                                        {g.code} — {g.name}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  {li.gl_reason && (
+                                    <p className="muted" style={{ marginTop: "0.25rem", fontSize: "0.75rem" }}>
+                                      {li.gl_reason}
+                                      {li.gl_confidence != null && (
+                                        <> · {Math.round(li.gl_confidence * 100)}% sure</>
+                                      )}
+                                    </p>
+                                  )}
+                                  {!li.gl_reason && !gl && (
+                                    <span className="gl">
+                                      <em className="warn">Needs a GL account</em>
+                                    </span>
                                   )}
                                 </td>
                               </tr>

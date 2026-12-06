@@ -2,7 +2,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator
 
 
 class LineItemOut(BaseModel):
@@ -69,6 +69,8 @@ class BillOut(BaseModel):
 
 
 class DocumentDetailOut(DocumentOut):
+    # Why the classifier chose doc_type (None for documents processed before this existed).
+    classification_reason: str | None = None
     extraction: ExtractionOut | None = None
     bill: BillOut | None = None
     # confidence breakdown gets attached here by the judgment layer in
@@ -85,6 +87,30 @@ class CorrectionIn(BaseModel):
     field: str
     old_value: str | None = None
     new_value: str
+
+
+
+class LineItemIn(BaseModel):
+    """Manual line item added by a reviewer when extraction found none."""
+
+    description: str
+    qty: float | None = None
+    unit_price: float | None = None
+    amount: float | None = None
+    gl_account_id: int | None = None
+
+    @field_validator("description")
+    @classmethod
+    def description_not_empty(cls, v: str) -> str:
+        if not (v or "").strip():
+            raise ValueError("description is required")
+        return v.strip()
+
+
+class LineItemGLIn(BaseModel):
+    """Set or change the GL account on one line item by hand."""
+
+    gl_account_id: int
 
 
 class BenchmarkOut(BaseModel):

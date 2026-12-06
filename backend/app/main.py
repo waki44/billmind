@@ -6,9 +6,10 @@ from contextlib import asynccontextmanager
 
 import os
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from .auth import require_app_password
 from .db import init_db
 from .routers import benchmark, documents, ingest,qbo
 
@@ -38,10 +39,12 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
-app.include_router(documents.router)
-app.include_router(ingest.router)
-app.include_router(benchmark.router)
-app.include_router(qbo.router)
+# Password (when APP_PASSWORD is set) applies at router level so no endpoint is missed.
+_protected = [Depends(require_app_password)]
+app.include_router(documents.router, dependencies=_protected)
+app.include_router(ingest.router, dependencies=_protected)
+app.include_router(benchmark.router, dependencies=_protected)
+app.include_router(qbo.router, dependencies=_protected)
 
 
 @app.get("/health")
@@ -49,7 +52,7 @@ def health() -> dict:
     return {"status": "ok", "service": "billmind"}
 
 
-@app.get("/gl-accounts")
+@app.get("/gl-accounts", dependencies=_protected)
 def gl_accounts() -> list[dict]:
     """The chart of accounts, so the UI can show GL codes + names (not just ids)."""
     from .db import SessionLocal

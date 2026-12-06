@@ -52,17 +52,62 @@ from ..textutil import normalise_name
 router = APIRouter(prefix="/documents", tags=["documents"])
 
 
+ALLOWED_UPLOAD_EXT = {".pdf", ".png", ".jpg", ".jpeg"}
+MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
+
+
 @router.post("/upload", response_model=DocumentOut, status_code=201)
 def upload_document(file: UploadFile = File(...), db: Session = Depends(get_db)):
     """Manual intake: store the file, create the document row.
 
     Classification + extraction run via POST /documents/{id}/process.
+    Only PDF / image files, max 10 MB.
     """
+    # Basename only — never let a filename escape the upload dir.
+    name = Path(file.filename or "").name
+    if Path(name).suffix.lower() not in ALLOWED_UPLOAD_EXT:
+        raise HTTPException(
+            status_code=422,
+            detail="Only PDF or image files are allowed",
+        )
+
+    # Prefer Content-Length when the client sent it; still stream with a hard cap.
+    cl = file.headers.get("content-length") if file.headers else None
+    if cl is not None:
+        try:
+            if int(cl) > MAX_UPLOAD_BYTES:
+                raise HTTPException(
+                    status_code=413,
+                    detail="File is too large (max 10 MB)",
+                )
+        except ValueError:
+            pass
+
     upload_dir = Path(settings.upload_dir)
     upload_dir.mkdir(parents=True, exist_ok=True)
-    dest = upload_dir / file.filename
-    with dest.open("wb") as out:
-        shutil.copyfileobj(file.file, out)
+    dest = upload_dir / name
+
+    written = 0
+    try:
+        with dest.open("wb") as out:
+            while True:
+                chunk = file.file.read(1024 * 64)
+                if not chunk:
+                    break
+                written += len(chunk)
+                if written > MAX_UPLOAD_BYTES:
+                    out.close()
+                    dest.unlink(missing_ok=True)
+                    raise HTTPException(
+                        status_code=413,
+                        detail="File is too large (max 10 MB)",
+                    )
+                out.write(chunk)
+    except HTTPException:
+        raise
+    except Exception:
+        dest.unlink(missing_ok=True)
+        raise
 
     doc = Document(source="upload", file_path=str(dest), status="received")
     db.add(doc)

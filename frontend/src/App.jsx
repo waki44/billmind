@@ -2,6 +2,41 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import "./App.css";
 
 const API = import.meta.env.VITE_API_BASE || "http://localhost:8000";
+const PW_KEY = "billmind_app_password";
+
+function getStoredPassword() {
+  try {
+    return sessionStorage.getItem(PW_KEY) || "";
+  } catch {
+    return "";
+  }
+}
+
+function setStoredPassword(pw) {
+  try {
+    if (pw) sessionStorage.setItem(PW_KEY, pw);
+    else sessionStorage.removeItem(PW_KEY);
+  } catch {
+    /* private mode */
+  }
+}
+
+/** All API calls go through here so X-App-Password is always attached. */
+async function apiFetch(path, options = {}) {
+  const headers = new Headers(options.headers || {});
+  const pw = getStoredPassword();
+  if (pw) headers.set("X-App-Password", pw);
+  if (options.body && !(options.body instanceof FormData) && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const res = await fetch(`${API}${path}`, { ...options, headers });
+  if (res.status === 401) {
+    const err = new Error("Password required");
+    err.status = 401;
+    throw err;
+  }
+  return res;
+}
 const GATE = 0.85; // auto-draft line
 
 const TABS = [
@@ -217,6 +252,10 @@ export default function App() {
   const [stamp, setStamp] = useState(null);
   const [dragging, setDragging] = useState(false);
   const [apiUp, setApiUp] = useState(null);
+  const [needsPassword, setNeedsPassword] = useState(false);
+  const [passwordInput, setPasswordInput] = useState("");
+  const [passwordError, setPasswordError] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [addingLine, setAddingLine] = useState(false);
   const [lineForm, setLineForm] = useState({
@@ -235,15 +274,71 @@ export default function App() {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 4200);
   }
 
+  function handleAuthError(e) {
+    if (e && e.status === 401) {
+      setNeedsPassword(true);
+      setPasswordError("");
+      return true;
+    }
+    return false;
+  }
+
+  async function unlock(e) {
+    e?.preventDefault?.();
+    const pw = passwordInput.trim();
+    if (!pw) {
+      setPasswordError("Enter the app password.");
+      return;
+    }
+    setUnlocking(true);
+    setPasswordError("");
+    setStoredPassword(pw);
+    try {
+      const r = await apiFetch("/documents");
+      if (!r.ok) throw new Error(`API ${r.status}`);
+      setNeedsPassword(false);
+      setPasswordInput("");
+      await Promise.all([loadDocs(), loadCounts()]);
+    } catch (err) {
+      setStoredPassword("");
+      if (err.status === 401) {
+        setPasswordError("Wrong password — try again.");
+      } else {
+        setPasswordError(err.message || "Could not unlock.");
+      }
+    } finally {
+      setUnlocking(false);
+    }
+  }
+
+  async function exportCsv() {
+    try {
+      const r = await apiFetch("/documents/export.csv");
+      if (!r.ok) throw new Error(`API ${r.status}`);
+      const blob = await r.blob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = "billmind-approved-bills.csv";
+      a.click();
+      URL.revokeObjectURL(url);
+    } catch (e) {
+      if (handleAuthError(e)) return;
+      toast("Export failed", e.message, "error");
+    }
+  }
+
   const loadCounts = useCallback(async () => {
     try {
-      const r = await fetch(`${API}/documents`);
+      const r = await apiFetch(`/documents`);
       if (!r.ok) return;
       const all = await r.json();
       const c = { total: all.length };
       for (const d of all) c[d.status] = (c[d.status] || 0) + 1;
       setCounts(c);
-    } catch {
+      setNeedsPassword(false);
+    } catch (e) {
+      if (handleAuthError(e)) return;
       /* decorative */
     }
   }, []);
@@ -251,14 +346,16 @@ export default function App() {
   const loadDocs = useCallback(async () => {
     setLoading(true);
     try {
-      const url = tab ? `${API}/documents?status=${tab}` : `${API}/documents`;
-      const r = await fetch(url);
+      const path = tab ? `/documents?status=${tab}` : `/documents`;
+      const r = await apiFetch(path);
       if (!r.ok) throw new Error(`API ${r.status}`);
       const data = await r.json();
       setDocs(data);
       setError("");
+      setNeedsPassword(false);
       return data;
     } catch (e) {
+      if (handleAuthError(e)) return [];
       setError(`Cannot reach the BillMind API at ${API} — is the backend running? (${e.message})`);
       return [];
     } finally {
@@ -275,10 +372,12 @@ export default function App() {
   }, [loadDocs, loadCounts]);
 
   useEffect(() => {
-    fetch(`${API}/gl-accounts`)
+    apiFetch(`/gl-accounts`)
       .then((r) => (r.ok ? r.json() : []))
       .then((rows) => setGlMap(Object.fromEntries(rows.map((g) => [g.id, g]))))
-      .catch(() => {});
+      .catch((e) => {
+        if (e.status === 401) setNeedsPassword(true);
+      });
     const ping = () =>
       fetch(`${API}/health`)
         .then((r) => setApiUp(r.ok))
@@ -295,10 +394,11 @@ export default function App() {
     setSheetOpen(true);
     setArmed(null);
     try {
-      const r = await fetch(`${API}/documents/${id}`);
+      const r = await apiFetch(`/documents/${id}`);
       if (!r.ok) throw new Error(`API ${r.status}`);
       setDetail(await r.json());
     } catch (e) {
+      if (handleAuthError(e)) return;
       setError(`Could not load document ${id}: ${e.message}`);
     } finally {
       setDetailLoading(false);
@@ -318,7 +418,7 @@ export default function App() {
     setBusy(action);
     const idx = docs.findIndex((d) => d.id === selected);
     try {
-      const r = await fetch(`${API}/documents/${selected}/${action}`, { method: "POST" });
+      const r = await apiFetch(`/documents/${selected}/${action}`, { method: "POST" });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.detail || `API ${r.status}`);
       setStamp(action);
@@ -344,6 +444,7 @@ export default function App() {
         }
       }, 1100);
     } catch (e) {
+      if (handleAuthError(e)) return;
       toast(`${action} failed`, e.message, "error");
     } finally {
       setBusy("");
@@ -355,828 +456,906 @@ export default function App() {
     setBusy("treat");
     setError("");
     try {
-      const r = await fetch(`${API}/documents/${selected}/treat-as-invoice`, { method: "POST" });
+      const r = await apiFetch(`/documents/${selected}/treat-as-invoice`, { method: "POST" });
       const body = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(body.detail || body.message || `API ${r.status}`);
-      // Refresh detail from response so draft bill + review actions appear without reload
-      setDetail(body);
-      toast("Treated as invoice", "Draft bill created — ready for review.");
-      await Promise.all([loadDocs(), loadCounts()]);
-    } catch (e) {
-      // Plain-English backend detail in the existing error banner style
-      setError(e.message || "Could not treat this document as an invoice.");
-    } finally {
-      setBusy("");
-    }
-  }
+// Refresh detail from response so draft bill + review actions appear without reload
+setDetail(body);
+toast("Treated as invoice", "Draft bill created — ready for review.");
+await Promise.all([loadDocs(), loadCounts()]);
+} catch (e) {
+if (handleAuthError(e)) return;
+// Plain-English backend detail in the existing error banner style
+setError(e.message || "Could not treat this document as an invoice.");
+} finally {
+setBusy("");
+}
+}
 
-  async function addLineItem(e) {
-    e?.preventDefault?.();
-    if (!selected || busy) return;
-    const description = (lineForm.description || "").trim();
-    if (!description) {
-      setError("Description is required to add a line item.");
-      return;
-    }
-    setBusy("add-line");
-    setError("");
-    try {
-      const payload = {
-        description,
-        qty: lineForm.qty === "" ? null : Number(lineForm.qty),
-        unit_price: lineForm.unit_price === "" ? null : Number(lineForm.unit_price),
-        amount: lineForm.amount === "" ? null : Number(lineForm.amount),
-        gl_account_id: lineForm.gl_account_id === "" ? null : Number(lineForm.gl_account_id),
-      };
-      const r = await fetch(`${API}/documents/${selected}/line-items`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(body.detail || body.message || `API ${r.status}`);
-      setDetail(body);
-      setAddingLine(false);
-      setLineForm({ description: "", qty: "", unit_price: "", amount: "", gl_account_id: "" });
-      toast("Line item added", "Saved on this document.");
-      await Promise.all([loadDocs(), loadCounts()]);
-    } catch (err) {
-      setError(typeof err.message === "string" ? err.message : "Could not add the line item.");
-    } finally {
-      setBusy("");
-    }
-  }
+async function addLineItem(e) {
+e?.preventDefault?.();
+if (!selected || busy) return;
+const description = (lineForm.description || "").trim();
+if (!description) {
+setError("Description is required to add a line item.");
+return;
+}
+setBusy("add-line");
+setError("");
+try {
+const payload = {
+  description,
+  qty: lineForm.qty === "" ? null : Number(lineForm.qty),
+  unit_price: lineForm.unit_price === "" ? null : Number(lineForm.unit_price),
+  amount: lineForm.amount === "" ? null : Number(lineForm.amount),
+  gl_account_id: lineForm.gl_account_id === "" ? null : Number(lineForm.gl_account_id),
+};
+const r = await apiFetch(`/documents/${selected}/line-items`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify(payload),
+});
+const body = await r.json().catch(() => ({}));
+if (!r.ok) throw new Error(body.detail || body.message || `API ${r.status}`);
+setDetail(body);
+setAddingLine(false);
+setLineForm({ description: "", qty: "", unit_price: "", amount: "", gl_account_id: "" });
+toast("Line item added", "Saved on this document.");
+await Promise.all([loadDocs(), loadCounts()]);
+} catch (err) {
+setError(typeof err.message === "string" ? err.message : "Could not add the line item.");
+} finally {
+setBusy("");
+}
+}
 
-  async function setLineGl(itemId, glAccountId) {
-    if (!selected || busy || !glAccountId) return;
-    setBusy(`gl-${itemId}`);
-    setError("");
-    try {
-      const r = await fetch(`${API}/documents/${selected}/line-items/${itemId}/gl`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ gl_account_id: Number(glAccountId) }),
-      });
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(body.detail || body.message || `API ${r.status}`);
-      setDetail(body);
-      toast("GL account updated", "Coding saved.");
-    } catch (err) {
-      setError(typeof err.message === "string" ? err.message : "Could not update the GL account.");
-    } finally {
-      setBusy("");
-    }
-  }
+async function setLineGl(itemId, glAccountId) {
+if (!selected || busy || !glAccountId) return;
+setBusy(`gl-${itemId}`);
+setError("");
+try {
+const r = await apiFetch(`/documents/${selected}/line-items/${itemId}/gl`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ gl_account_id: Number(glAccountId) }),
+});
+const body = await r.json().catch(() => ({}));
+if (!r.ok) throw new Error(body.detail || body.message || `API ${r.status}`);
+setDetail(body);
+toast("GL account updated", "Coding saved.");
+} catch (err) {
+setError(typeof err.message === "string" ? err.message : "Could not update the GL account.");
+} finally {
+setBusy("");
+}
+}
 
-  async function correct(field, oldValue, newValue) {
-    try {
-      const r = await fetch(`${API}/documents/${selected}/correct`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ field, old_value: String(oldValue ?? ""), new_value: newValue }),
-      });
-      if (!r.ok) throw new Error(`API ${r.status}`);
-      toast("Correction logged", "The original reading stays on record.");
-    } catch (e) {
-      toast("Correction failed", e.message, "error");
-    }
-  }
+async function correct(field, oldValue, newValue) {
+try {
+const r = await apiFetch(`/documents/${selected}/correct`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  body: JSON.stringify({ field, old_value: String(oldValue ?? ""), new_value: newValue }),
+});
+if (!r.ok) throw new Error(`API ${r.status}`);
+toast("Correction logged", "The original reading stays on record.");
+} catch (e) {
+if (handleAuthError(e)) return;
+toast("Correction failed", e.message, "error");
+}
+}
 
-  async function uploadFile(file) {
-    if (!file) return;
-    setBusy("upload");
-    try {
-      const fd = new FormData();
-      fd.append("file", file);
-      const r = await fetch(`${API}/documents/upload`, { method: "POST", body: fd });
-      if (!r.ok) throw new Error(`API ${r.status}`);
-      const doc = await r.json();
-      toast(`Uploaded ${file.name}`, `Saved as document #${doc.id}. Now press Process.`);
-      await Promise.all([loadDocs(), loadCounts()]);
-    } catch (err) {
-      toast("Upload failed", err.message, "error");
-    } finally {
-      setBusy("");
-    }
-  }
+async function uploadFile(file) {
+if (!file) return;
+setBusy("upload");
+try {
+const fd = new FormData();
+fd.append("file", file);
+const r = await apiFetch(`/documents/upload`, { method: "POST", body: fd });
+if (!r.ok) throw new Error(`API ${r.status}`);
+const doc = await r.json();
+toast(`Uploaded ${file.name}`, `Saved as document #${doc.id}. Now press Process.`);
+await Promise.all([loadDocs(), loadCounts()]);
+} catch (err) {
+toast("Upload failed", err.message, "error");
+} finally {
+setBusy("");
+}
+}
 
-  async function processPending() {
-    setBusy("process");
-    try {
-      const r = await fetch(`${API}/documents/process-pending`, { method: "POST" });
-      const s = await r.json();
-      toast(
-        `Processed ${s.processed} document${s.processed === 1 ? "" : "s"}`,
-        `${s.auto_drafted} auto-drafted · ${s.review} need review · ${s.failed.length} failed`
-      );
-      await Promise.all([loadDocs(), loadCounts()]);
-    } catch (e) {
-      toast("Process failed", e.message, "error");
-    } finally {
-      setBusy("");
-    }
-  }
+async function processPending() {
+setBusy("process");
+try {
+const r = await apiFetch(`/documents/process-pending`, { method: "POST" });
+const s = await r.json();
+toast(
+  `Processed ${s.processed} document${s.processed === 1 ? "" : "s"}`,
+  `${s.auto_drafted} auto-drafted · ${s.review} need review · ${s.failed.length} failed`
+);
+await Promise.all([loadDocs(), loadCounts()]);
+} catch (e) {
+if (handleAuthError(e)) return;
+toast("Process failed", e.message, "error");
+} finally {
+setBusy("");
+}
+}
 
-  async function syncGmail() {
-    setBusy("sync");
-    try {
-      const r = await fetch(`${API}/ingest/gmail/sync`, { method: "POST" });
-      const body = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(body.detail || `API ${r.status}`);
-      toast("Gmail sync done", "New attachments are waiting under Received.");
-      await Promise.all([loadDocs(), loadCounts()]);
-    } catch (e) {
-      toast("Gmail sync failed", e.message, "error");
-    } finally {
-      setBusy("");
-    }
-  }
+async function syncGmail() {
+setBusy("sync");
+try {
+const r = await apiFetch(`/ingest/gmail/sync`, { method: "POST" });
+const body = await r.json().catch(() => ({}));
+if (!r.ok) throw new Error(body.detail || `API ${r.status}`);
+toast("Gmail sync done", "New attachments are waiting under Received.");
+await Promise.all([loadDocs(), loadCounts()]);
+} catch (e) {
+if (handleAuthError(e)) return;
+toast("Gmail sync failed", e.message, "error");
+} finally {
+setBusy("");
+}
+}
 
-  /* drag & drop upload */
-  useEffect(() => {
-    const enter = (e) => {
-      e.preventDefault();
-      dragCount.current += 1;
-      setDragging(true);
-    };
-    const leave = (e) => {
-      e.preventDefault();
-      dragCount.current -= 1;
-      if (dragCount.current <= 0) setDragging(false);
-    };
-    const over = (e) => e.preventDefault();
-    const drop = (e) => {
-      e.preventDefault();
-      dragCount.current = 0;
-      setDragging(false);
-      uploadFile(e.dataTransfer.files?.[0]);
-    };
-    window.addEventListener("dragenter", enter);
-    window.addEventListener("dragleave", leave);
-    window.addEventListener("dragover", over);
-    window.addEventListener("drop", drop);
-    return () => {
-      window.removeEventListener("dragenter", enter);
-      window.removeEventListener("dragleave", leave);
-      window.removeEventListener("dragover", over);
-      window.removeEventListener("drop", drop);
-    };
-  }, []);
+/* drag & drop upload */
+useEffect(() => {
+const enter = (e) => {
+e.preventDefault();
+dragCount.current += 1;
+setDragging(true);
+};
+const leave = (e) => {
+e.preventDefault();
+dragCount.current -= 1;
+if (dragCount.current <= 0) setDragging(false);
+};
+const over = (e) => e.preventDefault();
+const drop = (e) => {
+e.preventDefault();
+dragCount.current = 0;
+setDragging(false);
+uploadFile(e.dataTransfer.files?.[0]);
+};
+window.addEventListener("dragenter", enter);
+window.addEventListener("dragleave", leave);
+window.addEventListener("dragover", over);
+window.addEventListener("drop", drop);
+return () => {
+window.removeEventListener("dragenter", enter);
+window.removeEventListener("dragleave", leave);
+window.removeEventListener("dragover", over);
+window.removeEventListener("drop", drop);
+};
+}, []);
 
-  /* keyboard: J/K move, A approve, R reject */
-  useEffect(() => {
-    const onKey = (e) => {
-      if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
-      const k = e.key.toLowerCase();
-      if (k === "j" || k === "k") {
-        const idx = docs.findIndex((d) => d.id === selected);
-        const next = k === "j" ? Math.min(docs.length - 1, idx + 1) : Math.max(0, idx - 1);
-        if (docs[next]) openDoc(docs[next].id);
-      } else if (k === "a" && detail?.bill) act("approve");
-      else if (k === "r" && detail?.bill) act("reject");
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  });
+/* keyboard: J/K move, A approve, R reject */
+useEffect(() => {
+const onKey = (e) => {
+if (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA") return;
+const k = e.key.toLowerCase();
+if (k === "j" || k === "k") {
+  const idx = docs.findIndex((d) => d.id === selected);
+  const next = k === "j" ? Math.min(docs.length - 1, idx + 1) : Math.max(0, idx - 1);
+  if (docs[next]) openDoc(docs[next].id);
+} else if (k === "a" && detail?.bill) act("approve");
+else if (k === "r" && detail?.bill) act("reject");
+};
+window.addEventListener("keydown", onKey);
+return () => window.removeEventListener("keydown", onKey);
+});
 
-  /* ---------- derived, plain-English readings ---------- */
-  const ext = detail?.extraction;
-  const glOptions = Object.values(glMap).sort((a, b) =>
-    String(a.code).localeCompare(String(b.code))
-  );
-  const match = detail?.bill?.matches?.[0];
-  const conf = detail?.confidence;
-  const totalsDiff =
-    ext && ext.subtotal !== null && ext.tax !== null && ext.total !== null
-      ? Number(ext.subtotal) + Number(ext.tax) - Number(ext.total)
-      : null;
-  const totalsOk = totalsDiff !== null ? Math.abs(totalsDiff) < 0.01 : null;
+/* ---------- derived, plain-English readings ---------- */
+const ext = detail?.extraction;
+const glOptions = Object.values(glMap).sort((a, b) =>
+String(a.code).localeCompare(String(b.code))
+);
+const match = detail?.bill?.matches?.[0];
+const conf = detail?.confidence;
+const totalsDiff =
+ext && ext.subtotal !== null && ext.tax !== null && ext.total !== null
+? Number(ext.subtotal) + Number(ext.tax) - Number(ext.total)
+: null;
+const totalsOk = totalsDiff !== null ? Math.abs(totalsDiff) < 0.01 : null;
 
-  const flags = [];
-  if (detail && ext) {
-    if (totalsOk === false)
-      flags.push({ tone: "fail", text: `Totals are off by ${money(Math.abs(totalsDiff))}` });
-    if (match?.verdict === "mismatch")
-      flags.push({ tone: "fail", text: "Doesn't match the purchase order" });
-    if (match?.verdict === "short_pay")
-      flags.push({ tone: "warn", text: "Less than the purchase order — check before paying" });
-    if (match?.verdict === "no_po")
-      flags.push({ tone: "warn", text: "No purchase order found for this invoice" });
-    if (conf !== null && conf !== undefined && conf === 0.3)
-      flags.push({ tone: "warn", text: "Looks like a duplicate of an earlier invoice" });
-    else if (conf !== null && conf !== undefined && conf < GATE)
-      flags.push({ tone: "warn", text: `Confidence ${Math.round(conf * 100)}% is below the 85% auto-draft line` });
-    if (ext.line_items.some((li) => li.predicted_gl_account_id === null))
-      flags.push({ tone: "warn", text: "Some lines still need a GL account" });
-  }
+const flags = [];
+if (detail && ext) {
+if (totalsOk === false)
+flags.push({ tone: "fail", text: `Totals are off by ${money(Math.abs(totalsDiff))}` });
+if (match?.verdict === "mismatch")
+flags.push({ tone: "fail", text: "Doesn't match the purchase order" });
+if (match?.verdict === "short_pay")
+flags.push({ tone: "warn", text: "Less than the purchase order — check before paying" });
+if (match?.verdict === "no_po")
+flags.push({ tone: "warn", text: "No purchase order found for this invoice" });
+if (conf !== null && conf !== undefined && conf === 0.3)
+flags.push({ tone: "warn", text: "Looks like a duplicate of an earlier invoice" });
+else if (conf !== null && conf !== undefined && conf < GATE)
+flags.push({ tone: "warn", text: `Confidence ${Math.round(conf * 100)}% is below the 85% auto-draft line` });
+if (ext.line_items.some((li) => li.predicted_gl_account_id === null))
+flags.push({ tone: "warn", text: "Some lines still need a GL account" });
+}
 
-  const headerFields = ext
-    ? [ext.vendor_text, ext.invoice_number, ext.invoice_date, ext.due_date, ext.subtotal, ext.tax, ext.total]
-    : [];
-  const headerRead = headerFields.filter((v) => v !== null && v !== undefined && v !== "").length;
-  const glScores = (ext?.line_items || []).map((li) => li.gl_confidence).filter((v) => v !== null && v !== undefined);
-  const weakestGl = glScores.length ? Math.min(...glScores) : null;
+const headerFields = ext
+? [ext.vendor_text, ext.invoice_number, ext.invoice_date, ext.due_date, ext.subtotal, ext.tax, ext.total]
+: [];
+const headerRead = headerFields.filter((v) => v !== null && v !== undefined && v !== "").length;
+const glScores = (ext?.line_items || []).map((li) => li.gl_confidence).filter((v) => v !== null && v !== undefined);
+const weakestGl = glScores.length ? Math.min(...glScores) : null;
 
-  const signals = ext
-    ? [
-        {
-          label: "How it was read",
-          value: STAGE_LABEL[ext.stage_used] || ext.stage_used,
-          tone: ext.stage_used === "text" ? "pass" : "warn",
-          meter: ext.stage_used === "text" ? 1 : ext.stage_used === "ocr" ? 0.7 : 0.6,
-        },
-        {
-          label: "PO verdict",
-          value: match ? match.verdict?.replace("_", " ") || "—" : "—",
-          tone: match?.verdict === "matched" ? "pass" : match?.verdict === "mismatch" ? "fail" : "warn",
-          meter: match?.verdict === "matched" ? 1 : match?.verdict === "short_pay" ? 0.5 : match?.verdict === "no_po" ? 0.35 : 0.15,
-        },
-        {
-          label: "Line items found",
-          value: String(ext.line_items.length),
-          tone: ext.line_items.length ? "pass" : "fail",
-          meter: ext.line_items.length ? 1 : 0.05,
-        },
-        {
-          label: "Header fields read",
-          value: `${headerRead} of 7`,
-          tone: headerRead === 7 ? "pass" : headerRead >= 5 ? "warn" : "fail",
-          meter: headerRead / 7,
-        },
-        {
-          label: "Weakest GL guess",
-          value: weakestGl !== null ? `${Math.round(weakestGl * 100)}%` : "—",
-          tone: weakestGl === null ? "warn" : weakestGl >= 0.7 ? "pass" : weakestGl >= 0.5 ? "warn" : "fail",
-          meter: weakestGl ?? 0.1,
-        },
-        {
-          label: "Totals add up",
-          value: totalsOk === null ? "—" : totalsOk ? "Yes" : "No",
-          tone: totalsOk ? "pass" : "fail",
-          meter: totalsOk ? 1 : 0.05,
-        },
-      ]
-    : [];
+const signals = ext
+? [
+  {
+    label: "How it was read",
+    value: STAGE_LABEL[ext.stage_used] || ext.stage_used,
+    tone: ext.stage_used === "text" ? "pass" : "warn",
+    meter: ext.stage_used === "text" ? 1 : ext.stage_used === "ocr" ? 0.7 : 0.6,
+  },
+  {
+    label: "PO verdict",
+    value: match ? match.verdict?.replace("_", " ") || "—" : "—",
+    tone: match?.verdict === "matched" ? "pass" : match?.verdict === "mismatch" ? "fail" : "warn",
+    meter: match?.verdict === "matched" ? 1 : match?.verdict === "short_pay" ? 0.5 : match?.verdict === "no_po" ? 0.35 : 0.15,
+  },
+  {
+    label: "Line items found",
+    value: String(ext.line_items.length),
+    tone: ext.line_items.length ? "pass" : "fail",
+    meter: ext.line_items.length ? 1 : 0.05,
+  },
+  {
+    label: "Header fields read",
+    value: `${headerRead} of 7`,
+    tone: headerRead === 7 ? "pass" : headerRead >= 5 ? "warn" : "fail",
+    meter: headerRead / 7,
+  },
+  {
+    label: "Weakest GL guess",
+    value: weakestGl !== null ? `${Math.round(weakestGl * 100)}%` : "—",
+    tone: weakestGl === null ? "warn" : weakestGl >= 0.7 ? "pass" : weakestGl >= 0.5 ? "warn" : "fail",
+    meter: weakestGl ?? 0.1,
+  },
+  {
+    label: "Totals add up",
+    value: totalsOk === null ? "—" : totalsOk ? "Yes" : "No",
+    tone: totalsOk ? "pass" : "fail",
+    meter: totalsOk ? 1 : 0.05,
+  },
+]
+: [];
 
-  const pipeNotes = detail
-    ? [
-        detail.source === "gmail" ? "Gmail" : "Upload",
-        detail.doc_type || "—",
-        ext ? STAGE_LABEL[ext.stage_used] || ext.stage_used : "—",
-        ext ? `${ext.line_items.length} line${ext.line_items.length === 1 ? "" : "s"}` : "—",
-        match ? (match.verdict || "—").replace("_", " ") : "—",
-        conf !== null && conf !== undefined ? `${Math.round(conf * 100)}%` : "—",
-        STATUS_LABEL[detail.status] || detail.status,
-      ]
-    : [];
-  const PIPE = ["Received", "Classified", "Read", "GL coded", "PO match", "Scored", "Routed"];
+const pipeNotes = detail
+? [
+  detail.source === "gmail" ? "Gmail" : "Upload",
+  detail.doc_type || "—",
+  ext ? STAGE_LABEL[ext.stage_used] || ext.stage_used : "—",
+  ext ? `${ext.line_items.length} line${ext.line_items.length === 1 ? "" : "s"}` : "—",
+  match ? (match.verdict || "—").replace("_", " ") : "—",
+  conf !== null && conf !== undefined ? `${Math.round(conf * 100)}%` : "—",
+  STATUS_LABEL[detail.status] || detail.status,
+]
+: [];
+const PIPE = ["Received", "Classified", "Read", "GL coded", "PO match", "Scored", "Routed"];
 
-  const dockText = !detail
-    ? ""
-    : totalsOk === false
-      ? "The totals don't add up. Check this invoice carefully before you approve it."
-      : match?.verdict === "mismatch"
-        ? "This doesn't match the purchase order. Check it before you approve."
-        : conf === 0.3
-          ? "This looks like a duplicate. Reject it unless it is a real second bill."
-          : "Check the totals and GL codes, then decide.";
+const dockText = !detail
+? ""
+: totalsOk === false
+? "The totals don't add up. Check this invoice carefully before you approve it."
+: match?.verdict === "mismatch"
+  ? "This doesn't match the purchase order. Check it before you approve."
+  : conf === 0.3
+    ? "This looks like a duplicate. Reject it unless it is a real second bill."
+    : "Check the totals and GL codes, then decide.";
 
-  const pendingCount = counts.received || 0;
-  const totalDocs = counts.total || 0;
+const pendingCount = counts.received || 0;
+const totalDocs = counts.total || 0;
 
-  // Treat-as-invoice: non-invoice docs that still have no bill (old dead-end "Extracted" state)
-  const showTreatAsInvoice =
-    detail && detail.doc_type !== "invoice" && detail.bill == null;
+// Treat-as-invoice: non-invoice docs that still have no bill (old dead-end "Extracted" state)
+const showTreatAsInvoice =
+detail && detail.doc_type !== "invoice" && detail.bill == null;
 
-  return (
-    <div className="app">
-      <header className="header">
-        <div className="brand">
-          <div className="logo">B</div>
-          <div>
-            <h1>BillMind</h1>
-            <span className="tagline">Intelligent AP</span>
-          </div>
-          <span className={`conn ${apiUp ? "conn--up" : apiUp === false ? "conn--down" : ""}`}>
-            {apiUp ? "API connected" : apiUp === false ? "API offline" : "Connecting…"}
-          </span>
-        </div>
-        <div className="actions">
-          <button className="btn ghost" onClick={syncGmail} disabled={busy === "sync"}>
-            {I.mail} Sync Gmail
-          </button>
-          <label className="btn ghost">
-            {I.upload} Upload
-            <input
-              type="file"
-              accept=".pdf,.png,.jpg,.jpeg"
-              hidden
-              onChange={(e) => {
-                uploadFile(e.target.files?.[0]);
-                e.target.value = "";
-              }}
-            />
-          </label>
-          <button className="btn primary" onClick={processPending} disabled={busy === "process"}>
-            {I.bolt} {busy === "process" ? "Processing…" : `Process ${pendingCount} pending`}
-          </button>
-          <a className="btn ghost" href={`${API}/documents/export.csv`}>
-            {I.download} Export CSV
-          </a>
-        </div>
-      </header>
-
-      <section className="kpi-row">
-        {[
-          { label: "Needs review", value: counts.review || 0, tone: "warn", tabKey: "review" },
-          { label: "Auto-drafted", value: counts.auto_drafted || 0, tone: "success", tabKey: "auto_drafted" },
-          { label: "Approved", value: counts.approved || 0, tone: "primary", tabKey: "approved" },
-          { label: "All documents", value: totalDocs, tone: "muted", tabKey: "" },
-        ].map((k, i) => (
-          <button
-            key={k.label}
-            className={`kpi-card tone-${k.tone} ${tab === k.tabKey ? "is-active" : ""}`}
-            style={{ animationDelay: `${i * 70}ms` }}
-            onClick={() => setTab(k.tabKey)}
-          >
-            <div className="kpi-value"><CountUp value={k.value} /></div>
-            <div className="kpi-label">{k.label}</div>
-          </button>
-        ))}
-      </section>
-
-      <div className="tabs">
-        {TABS.map((t) => (
-          <button
-            key={t.key || "all"}
-            className={`tab ${tab === t.key ? "active" : ""}`}
-            onClick={() => setTab(t.key)}
-          >
-            {t.label}
-            <span className="tab-count">{t.key ? counts[t.key] || 0 : totalDocs}</span>
-          </button>
-        ))}
+if (needsPassword) {
+return (
+<div
+  className="app"
+  style={{
+    minHeight: "100vh",
+    display: "flex",
+    alignItems: "center",
+    justifyContent: "center",
+    padding: "1.5rem",
+  }}
+>
+  <form
+    onSubmit={unlock}
+    className="panel"
+    style={{
+      width: "100%",
+      maxWidth: 360,
+      padding: "1.75rem",
+      borderRadius: 16,
+      boxShadow: "0 8px 32px rgba(15, 118, 110, 0.12)",
+    }}
+  >
+    <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", marginBottom: "1.25rem" }}>
+      <div className="logo" style={{ width: 40, height: 40, fontSize: "1.1rem" }}>
+        B
       </div>
-
-      {error && (
-        <div className="banner error">
-          <span>{error}</span>
-          <button onClick={() => { setError(""); loadDocs(); loadCounts(); }}>Retry</button>
-        </div>
-      )}
-
-      <main className="main">
-        <aside className={`list-panel ${busy === "process" ? "is-scanning" : ""}`}>
-          {loading ? (
-            Array.from({ length: 6 }).map((_, i) => (
-              <div key={i} className="doc-card skeleton" style={{ animationDelay: `${i * 80}ms` }} />
-            ))
-          ) : docs.length === 0 ? (
-            <div className="empty">
-              <div className="empty-icon">✓</div>
-              <p>All clear — nothing in this queue</p>
-            </div>
-          ) : (
-            docs.map((d, i) => (
-              <button
-                key={d.id}
-                className={`doc-card rise ${selected === d.id ? "selected" : ""}`}
-                style={{ animationDelay: `${Math.min(i, 12) * 45}ms` }}
-                onClick={() => openDoc(d.id)}
-              >
-                <div className="doc-top">
-                  <span className="doc-source">{d.source}</span>
-                  <StatusChip status={d.status} />
-                </div>
-                <div className="doc-name">{fileName(d.file_path) || `Doc #${d.id}`}</div>
-                <div className="doc-meta">
-                  <span>{d.doc_type || "unclassified"}</span>
-                  <span>{fmtDate(d.created_at)}</span>
-                  <span className="doc-ring">
-                    <ConfidenceRing value={d.confidence} size={38} />
-                  </span>
-                </div>
-              </button>
-            ))
-          )}
-          <div className="list-keys">
-            <kbd>J</kbd> <kbd>K</kbd> move <kbd>A</kbd> approve <kbd>R</kbd> reject
-          </div>
-        </aside>
-
-        <section className={`detail-panel ${sheetOpen ? "is-open" : ""}`}>
-          {detailLoading ? (
-            <div className="detail-skeleton">
-              <div className="sk-line w60" />
-              <div className="sk-line w40" />
-              <div className="sk-block" />
-              <div className="sk-block" />
-            </div>
-          ) : !detail ? (
-            <div className="empty large">
-              <div className="empty-icon">←</div>
-              <p>Select a document to review</p>
-              <small>You will see what the system read, how sure it is, and what needs your decision.</small>
-            </div>
-          ) : (
-            <div className="detail fadein" key={detail.id}>
-              <button className="back" onClick={() => setSheetOpen(false)}>
-                {I.back} Back to list
-              </button>
-
-              <div className="detail-header">
-                <div>
-                  <h2>{ext?.vendor_text || fileName(detail.file_path)}</h2>
-                  <div className="sub">
-                    <StatusChip status={detail.status} />
-                    <span>{fileName(detail.file_path)}</span>
-                  </div>
-                </div>
-                <div className="score">
-                  <ConfidenceRing value={conf} size={76} big />
-                  <span>Confidence</span>
-                </div>
-              </div>
-
-              {/* 1. Classification reason banner — teal design, hidden when null */}
-              {detail.classification_reason && (
-                <div className="banner info" role="status" style={{ marginBottom: "0.85rem" }}>
-                  <span>
-                    System read this as:{" "}
-                    <strong>{DOC_TYPE_LABEL[detail.doc_type] || detail.doc_type || "Unknown"}</strong>
-                    {" — "}
-                    {detail.classification_reason}
-                  </span>
-                </div>
-              )}
-
-              {flags.length > 0 && (
-                <div className="flags">
-                  {flags.map((f, i) => (
-                    <span key={i} className={`flag flag--${f.tone}`} style={{ animationDelay: `${i * 70 + 120}ms` }}>
-                      {I.alert} {f.text}
-                    </span>
-                  ))}
-                </div>
-              )}
-
-              {/* 2. Treat as invoice — only when not already an invoice and no bill yet */}
-              {showTreatAsInvoice && (
-                <div className="flags" style={{ marginBottom: "0.85rem" }}>
-                  <button
-                    className="btn primary"
-                    onClick={treatAsInvoice}
-                    disabled={busy === "treat"}
-                    aria-busy={busy === "treat"}
-                  >
-                    {busy === "treat" ? "Working…" : "Treat as invoice"}
-                  </button>
-                  <span className="muted" style={{ fontSize: "0.875rem", alignSelf: "center" }}>
-                    This was not classified as an invoice. Treat it as one to create a draft bill for review.
-                  </span>
-                </div>
-              )}
-
-              <ol className="pipe">
-                {PIPE.map((name, i) => (
-                  <li key={name} className={ext ? "is-done" : ""} style={{ "--i": i }}>
-                    <span className="pipe-dot">{ext ? I.check : ""}</span>
-                    <span className="pipe-name">{name}</span>
-                    <span className="pipe-note">{pipeNotes[i]}</span>
-                  </li>
-                ))}
-              </ol>
-
-              {ext ? (
-                <>
-                  <div className="fields">
-                    <Field label="Vendor" field="vendor_text" value={ext.vendor_text} display={ext.vendor_text || "—"} onCorrect={correct} />
-                    <Field label="Invoice number" field="invoice_number" value={ext.invoice_number} display={ext.invoice_number || "—"} onCorrect={correct} />
-                    <Field label="Invoice date" field="invoice_date" value={ext.invoice_date} display={fmtDate(ext.invoice_date)} onCorrect={correct} />
-                    <Field label="Due date" field="due_date" value={ext.due_date} display={fmtDate(ext.due_date)} onCorrect={correct} />
-                  </div>
-
-                  <div className={`totals-gate ${totalsOk ? "pass" : "fail"}`}>
-                    <div className="gate-head">
-                      <h3>Totals check</h3>
-                      <span className="gate-currency">{ext.currency || ""}</span>
-                      <span className="gate-verdict">
-                        {totalsOk ? <>{I.check} Adds up</> : <>{I.alert} Blocked from auto-post</>}
-                      </span>
-                    </div>
-                    <div className="gate-sum">
-                      <div className="gate-num">
-                        <span>Subtotal</span>
-                        <strong>{money(ext.subtotal)}</strong>
-                      </div>
-                      <span className="gate-op">+</span>
-                      <div className="gate-num">
-                        <span>Tax</span>
-                        <strong>{money(ext.tax)}</strong>
-                      </div>
-                      <span className="gate-op gate-op--eq">{totalsOk ? "=" : "≠"}</span>
-                      <div className="gate-num">
-                        <span>Total</span>
-                        <strong>{money(ext.total)}</strong>
-                      </div>
-                    </div>
-                    {totalsOk === false && (
-                      <p className="gate-why">
-                        Subtotal plus tax is {money(Math.abs(totalsDiff))}{" "}
-                        {totalsDiff < 0 ? "less" : "more"} than the total. A person has to review
-                        this invoice — it can never post on its own.
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="split">
-                    <div className="panel">
-                      <h3>Purchase order match</h3>
-                      {match ? (
-                        <>
-                          <div className="po-head">
-                            <span className={`chip chip-${match.verdict === "matched" ? "success" : match.verdict === "mismatch" ? "danger" : "warn"}`}>
-                              {(match.verdict || "—").replace("_", " ")}
-                            </span>
-                            <span className="muted">
-                              {match.po_id ? `PO record ${match.po_id}` : "No PO"} · {match.match_type} match
-                            </span>
-                          </div>
-                          <dl className="po-diffs">
-                            <div className={Number(match.qty_diff || 0) !== 0 ? "is-off" : ""}>
-                              <dt>Quantity diff</dt>
-                              <dd>{match.qty_diff ?? "—"}</dd>
-                            </div>
-                            <div className={Number(match.price_diff || 0) !== 0 ? "is-off" : ""}>
-                              <dt>Price diff</dt>
-                              <dd>{match.price_diff !== null && match.price_diff !== undefined ? money(match.price_diff) : "—"}</dd>
-                            </div>
-                            <div className={Number(match.amount_diff || 0) !== 0 ? "is-off" : ""}>
-                              <dt>Amount diff</dt>
-                              <dd>
-                                {match.amount_diff !== null && match.amount_diff !== undefined
-                                  ? `${Number(match.amount_diff) > 0 ? "+" : ""}${money(match.amount_diff)}`
-                                  : "—"}
-                              </dd>
-                            </div>
-                          </dl>
-                        </>
-                      ) : (
-                        <p className="muted">No purchase order was matched to this invoice.</p>
-                      )}
-                    </div>
-
-                    <div className="panel">
-                      <h3>What the score looks at</h3>
-                      <ul className="signals">
-                        {signals.map((s, i) => (
-                          <li key={s.label} style={{ "--i": i }}>
-                            <span className="sig-label">{s.label}</span>
-                            <span className="meter"><i className={s.tone} style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, s.meter))})` }} /></span>
-                            <span className="sig-value">
-                              <strong>{s.value}</strong>
-                              <span className={`dot ${s.tone}`} />
-                            </span>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  </div>
-
-                  <div className="lines">
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
-                      <h3 style={{ margin: 0 }}>Line items &amp; GL coding</h3>
-                      {!addingLine && (
-                        <button
-                          type="button"
-                          className="btn ghost"
-                          onClick={() => setAddingLine(true)}
-                          disabled={busy !== ""}
-                        >
-                          Add item
-                        </button>
-                      )}
-                    </div>
-
-                    {addingLine && (
-                      <form
-                        onSubmit={addLineItem}
-                        className="panel"
-                        style={{ marginTop: "0.75rem", marginBottom: "0.75rem" }}
-                      >
-                        <p className="muted" style={{ marginBottom: "0.65rem", fontSize: "0.875rem" }}>
-                          Extraction found no lines (or missed some). Add what was on the receipt by hand.
-                        </p>
-                        <div className="fields" style={{ gridTemplateColumns: "1fr 1fr" }}>
-                          <label className="field" style={{ gridColumn: "1 / -1" }}>
-                            <span className="field__label">Description</span>
-                            <input
-                              required
-                              value={lineForm.description}
-                              onChange={(e) => setLineForm((f) => ({ ...f, description: e.target.value }))}
-                              placeholder="e.g. Office supplies"
-                              style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
-                            />
-                          </label>
-                          <label className="field">
-                            <span className="field__label">Qty</span>
-                            <input
-                              type="number"
-                              step="any"
-                              value={lineForm.qty}
-                              onChange={(e) => setLineForm((f) => ({ ...f, qty: e.target.value }))}
-                              style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
-                            />
-                          </label>
-                          <label className="field">
-                            <span className="field__label">Unit price</span>
-                            <input
-                              type="number"
-                              step="any"
-                              value={lineForm.unit_price}
-                              onChange={(e) => setLineForm((f) => ({ ...f, unit_price: e.target.value }))}
-                              style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
-                            />
-                          </label>
-                          <label className="field">
-                            <span className="field__label">Amount</span>
-                            <input
-                              type="number"
-                              step="any"
-                              value={lineForm.amount}
-                              onChange={(e) => setLineForm((f) => ({ ...f, amount: e.target.value }))}
-                              style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
-                            />
-                          </label>
-                          <label className="field">
-                            <span className="field__label">GL account</span>
-                            <select
-                              value={lineForm.gl_account_id}
-                              onChange={(e) => setLineForm((f) => ({ ...f, gl_account_id: e.target.value }))}
-                              style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
-                            >
-                              <option value="">— optional —</option>
-                              {glOptions.map((g) => (
-                                <option key={g.id} value={g.id}>
-                                  {g.code} — {g.name}
-                                </option>
-                              ))}
-                            </select>
-                          </label>
-                        </div>
-                        <div className="btns" style={{ marginTop: "0.75rem", display: "flex", gap: "0.5rem" }}>
-                          <button type="submit" className="btn primary" disabled={busy === "add-line"}>
-                            {busy === "add-line" ? "Saving…" : "Save item"}
-                          </button>
-                          <button
-                            type="button"
-                            className="btn ghost"
-                            disabled={busy === "add-line"}
-                            onClick={() => {
-                              setAddingLine(false);
-                              setLineForm({ description: "", qty: "", unit_price: "", amount: "", gl_account_id: "" });
-                            }}
-                          >
-                            Cancel
-                          </button>
-                        </div>
-                      </form>
-                    )}
-
-                    <div className="table-wrap">
-                      <table>
-                        <thead>
-                          <tr>
-                            <th>Description</th>
-                            <th className="num">Qty</th>
-                            <th className="num">Unit price</th>
-                            <th className="num">Amount</th>
-                            <th>GL account</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {ext.line_items.length === 0 && !addingLine && (
-                            <tr>
-                              <td colSpan={5} className="muted" style={{ padding: "0.85rem 0.6rem" }}>
-                                No line items yet. Use <strong>Add item</strong> if this was a receipt the system could not split.
-                              </td>
-                            </tr>
-                          )}
-                          {ext.line_items.map((li, i) => {
-                            const gl = li.predicted_gl_account_id ? glMap[li.predicted_gl_account_id] : null;
-                            return (
-                              <tr key={li.id} style={{ animationDelay: `${i * 60 + 150}ms` }}>
-                                <td className="lines-desc">{li.description}</td>
-                                <td className="num">{li.qty ?? "—"}</td>
-                                <td className="num">{money(li.unit_price)}</td>
-                                <td className="num">{money(li.amount)}</td>
-                                <td className="lines-gl">
-                                  <select
-                                    value={li.predicted_gl_account_id ?? ""}
-                                    disabled={busy === `gl-${li.id}` || busy === "add-line"}
-                                    onChange={(e) => {
-                                      const v = e.target.value;
-                                      if (v) setLineGl(li.id, v);
-                                    }}
-                                    style={{
-                                      width: "100%",
-                                      maxWidth: 260,
-                                      padding: "0.35rem 0.5rem",
-                                      borderRadius: 8,
-                                      border: "1px solid var(--border, #e2e8f0)",
-                                      fontSize: "0.85rem",
-                                    }}
-                                    title="Change GL account"
-                                  >
-                                    <option value="">
-                                      {gl ? `${gl.code} — ${gl.name}` : "Needs a GL account"}
-                                    </option>
-                                    {glOptions.map((g) => (
-                                      <option key={g.id} value={g.id}>
-                                        {g.code} — {g.name}
-                                      </option>
-                                    ))}
-                                  </select>
-                                  {li.gl_reason && (
-                                    <p className="muted" style={{ marginTop: "0.25rem", fontSize: "0.75rem" }}>
-                                      {li.gl_reason}
-                                      {li.gl_confidence != null && (
-                                        <> · {Math.round(li.gl_confidence * 100)}% sure</>
-                                      )}
-                                    </p>
-                                  )}
-                                  {!li.gl_reason && !gl && (
-                                    <span className="gl">
-                                      <em className="warn">Needs a GL account</em>
-                                    </span>
-                                  )}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-                </>
-              ) : (
-                <div className="empty">
-                  <h3>Not read yet</h3>
-                  <p>This document is waiting. Press "Process {pendingCount} pending" at the top and the system will read it.</p>
-                </div>
-              )}
-
-              {detail.bill && (
-                <div className="decision-bar">
-                  <div className="hint">{armed ? "Press the same button again to confirm." : dockText}</div>
-                  <div className="btns">
-                    <button
-                      className={`btn danger ${armed === "reject" ? "is-armed" : ""}`}
-                      onClick={() => act("reject")}
-                      disabled={busy !== ""}
-                    >
-                      {armed === "reject" ? "Sure? Press again" : "Reject"} <kbd>R</kbd>
-                    </button>
-                    <button
-                      className={`btn success ${armed === "approve" ? "is-armed" : ""}`}
-                      onClick={() => act("approve")}
-                      disabled={busy !== ""}
-                    >
-                      {armed === "approve" ? "Sure? Press again" : "Approve bill"} <kbd>A</kbd>
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {stamp && (
-                <div className={`stamp stamp--${stamp}`}>
-                  <span>{stamp === "approve" ? "Approved" : "Rejected"}</span>
-                </div>
-              )}
-            </div>
-          )}
-        </section>
-      </main>
-
-      {dragging && (
-        <div className="drop">
-          <div className="drop-logo">B</div>
-          Drop the invoice to upload it
-        </div>
-      )}
-
-      <div className="toasts">
-        {toasts.map((t) => (
-          <div key={t.id} className={`toast toast-${t.tone}`}>
-            <span className="toast-icon">{t.tone === "error" ? "!" : I.check}</span>
-            <span className="toast-text">
-              <strong>{t.title}</strong>
-              {t.sub && <span>{t.sub}</span>}
-            </span>
-            <button onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}>×</button>
-          </div>
-        ))}
+      <div>
+        <h1 style={{ margin: 0, fontSize: "1.25rem" }}>BillMind</h1>
+        <span className="tagline">Enter the app password to continue</span>
       </div>
     </div>
-  );
+    <label className="field" style={{ display: "block", marginBottom: "0.85rem" }}>
+      <span className="field__label">Password</span>
+      <input
+        type="password"
+        autoFocus
+        value={passwordInput}
+        onChange={(e) => setPasswordInput(e.target.value)}
+        style={{
+          width: "100%",
+          padding: "0.55rem 0.7rem",
+          borderRadius: 8,
+          border: "1px solid var(--border, #e2e8f0)",
+          fontSize: "1rem",
+        }}
+        placeholder="App password"
+        autoComplete="current-password"
+      />
+    </label>
+    {passwordError && (
+      <div className="banner error" style={{ marginBottom: "0.85rem" }} role="alert">
+        {passwordError}
+      </div>
+    )}
+    <button type="submit" className="btn primary" style={{ width: "100%" }} disabled={unlocking}>
+      {unlocking ? "Checking…" : "Unlock"}
+    </button>
+  </form>
+</div>
+);
+}
+
+return (
+<div className="app">
+<header className="header">
+  <div className="brand">
+    <div className="logo">B</div>
+    <div>
+      <h1>BillMind</h1>
+      <span className="tagline">Intelligent AP</span>
+    </div>
+    <span className={`conn ${apiUp ? "conn--up" : apiUp === false ? "conn--down" : ""}`}>
+      {apiUp ? "API connected" : apiUp === false ? "API offline" : "Connecting…"}
+    </span>
+  </div>
+  <div className="actions">
+    <button className="btn ghost" onClick={syncGmail} disabled={busy === "sync"}>
+      {I.mail} Sync Gmail
+    </button>
+    <label className="btn ghost">
+      {I.upload} Upload
+      <input
+        type="file"
+        accept=".pdf,.png,.jpg,.jpeg"
+        hidden
+        onChange={(e) => {
+          uploadFile(e.target.files?.[0]);
+          e.target.value = "";
+        }}
+      />
+    </label>
+    <button className="btn primary" onClick={processPending} disabled={busy === "process"}>
+      {I.bolt} {busy === "process" ? "Processing…" : `Process ${pendingCount} pending`}
+    </button>
+    <button className="btn ghost" onClick={exportCsv}>
+      {I.download} Export CSV
+    </button>
+    <button
+      className="btn ghost"
+      title="Lock this session"
+      onClick={() => {
+        setStoredPassword("");
+        setNeedsPassword(true);
+        setPasswordInput("");
+        setPasswordError("");
+      }}
+    >
+      Lock
+    </button>
+  </div>
+</header>
+
+<section className="kpi-row">
+  {[
+    { label: "Needs review", value: counts.review || 0, tone: "warn", tabKey: "review" },
+    { label: "Auto-drafted", value: counts.auto_drafted || 0, tone: "success", tabKey: "auto_drafted" },
+    { label: "Approved", value: counts.approved || 0, tone: "primary", tabKey: "approved" },
+    { label: "All documents", value: totalDocs, tone: "muted", tabKey: "" },
+  ].map((k, i) => (
+    <button
+      key={k.label}
+      className={`kpi-card tone-${k.tone} ${tab === k.tabKey ? "is-active" : ""}`}
+      style={{ animationDelay: `${i * 70}ms` }}
+      onClick={() => setTab(k.tabKey)}
+    >
+      <div className="kpi-value"><CountUp value={k.value} /></div>
+      <div className="kpi-label">{k.label}</div>
+    </button>
+  ))}
+</section>
+
+<div className="tabs">
+  {TABS.map((t) => (
+    <button
+      key={t.key || "all"}
+      className={`tab ${tab === t.key ? "active" : ""}`}
+      onClick={() => setTab(t.key)}
+    >
+      {t.label}
+      <span className="tab-count">{t.key ? counts[t.key] || 0 : totalDocs}</span>
+    </button>
+  ))}
+</div>
+
+{error && (
+  <div className="banner error">
+    <span>{error}</span>
+    <button onClick={() => { setError(""); loadDocs(); loadCounts(); }}>Retry</button>
+  </div>
+)}
+
+<main className="main">
+  <aside className={`list-panel ${busy === "process" ? "is-scanning" : ""}`}>
+    {loading ? (
+      Array.from({ length: 6 }).map((_, i) => (
+        <div key={i} className="doc-card skeleton" style={{ animationDelay: `${i * 80}ms` }} />
+      ))
+    ) : docs.length === 0 ? (
+      <div className="empty">
+        <div className="empty-icon">✓</div>
+        <p>All clear — nothing in this queue</p>
+      </div>
+    ) : (
+      docs.map((d, i) => (<button
+  key={d.id}
+  className={`doc-card rise ${selected === d.id ? "selected" : ""}`}
+  style={{ animationDelay: `${Math.min(i, 12) * 45}ms` }}
+  onClick={() => openDoc(d.id)}
+>
+  <div className="doc-top">
+    <span className="doc-source">{d.source}</span>
+    <StatusChip status={d.status} />
+  </div>
+  <div className="doc-name">{fileName(d.file_path) || `Doc #${d.id}`}</div>
+  <div className="doc-meta">
+    <span>{d.doc_type || "unclassified"}</span>
+    <span>{fmtDate(d.created_at)}</span>
+    <span className="doc-ring">
+      <ConfidenceRing value={d.confidence} size={38} />
+    </span>
+  </div>
+</button>
+))
+)}
+<div className="list-keys">
+<kbd>J</kbd> <kbd>K</kbd> move <kbd>A</kbd> approve <kbd>R</kbd> reject
+</div>
+</aside>
+
+<section className={`detail-panel ${sheetOpen ? "is-open" : ""}`}>
+{detailLoading ? (
+<div className="detail-skeleton">
+<div className="sk-line w60" />
+<div className="sk-line w40" />
+<div className="sk-block" />
+<div className="sk-block" />
+</div>
+) : !detail ? (
+<div className="empty large">
+<div className="empty-icon">←</div>
+<p>Select a document to review</p>
+<small>You will see what the system read, how sure it is, and what needs your decision.</small>
+</div>
+) : (
+<div className="detail fadein" key={detail.id}>
+<button className="back" onClick={() => setSheetOpen(false)}>
+  {I.back} Back to list
+</button>
+
+<div className="detail-header">
+  <div>
+    <h2>{ext?.vendor_text || fileName(detail.file_path)}</h2>
+    <div className="sub">
+      <StatusChip status={detail.status} />
+      <span>{fileName(detail.file_path)}</span>
+    </div>
+  </div>
+  <div className="score">
+    <ConfidenceRing value={conf} size={76} big />
+    <span>Confidence</span>
+  </div>
+</div>
+
+{/* 1. Classification reason banner — teal design, hidden when null */}
+{detail.classification_reason && (
+  <div className="banner info" role="status" style={{ marginBottom: "0.85rem" }}>
+    <span>
+      System read this as:{" "}
+      <strong>{DOC_TYPE_LABEL[detail.doc_type] || detail.doc_type || "Unknown"}</strong>
+      {" — "}
+      {detail.classification_reason}
+    </span>
+  </div>
+)}
+
+{flags.length > 0 && (
+  <div className="flags">
+    {flags.map((f, i) => (
+      <span key={i} className={`flag flag--${f.tone}`} style={{ animationDelay: `${i * 70 + 120}ms` }}>
+        {I.alert} {f.text}
+      </span>
+    ))}
+  </div>
+)}
+
+{/* 2. Treat as invoice — only when not already an invoice and no bill yet */}
+{showTreatAsInvoice && (
+  <div className="flags" style={{ marginBottom: "0.85rem" }}>
+    <button
+      className="btn primary"
+      onClick={treatAsInvoice}
+      disabled={busy === "treat"}
+      aria-busy={busy === "treat"}
+    >
+      {busy === "treat" ? "Working…" : "Treat as invoice"}
+    </button>
+    <span className="muted" style={{ fontSize: "0.875rem", alignSelf: "center" }}>
+      This was not classified as an invoice. Treat it as one to create a draft bill for review.
+    </span>
+  </div>
+)}
+
+<ol className="pipe">
+  {PIPE.map((name, i) => (
+    <li key={name} className={ext ? "is-done" : ""} style={{ "--i": i }}>
+      <span className="pipe-dot">{ext ? I.check : ""}</span>
+      <span className="pipe-name">{name}</span>
+      <span className="pipe-note">{pipeNotes[i]}</span>
+    </li>
+  ))}
+</ol>
+
+{ext ? (
+  <>
+    <div className="fields">
+      <Field label="Vendor" field="vendor_text" value={ext.vendor_text} display={ext.vendor_text || "—"} onCorrect={correct} />
+      <Field label="Invoice number" field="invoice_number" value={ext.invoice_number} display={ext.invoice_number || "—"} onCorrect={correct} />
+      <Field label="Invoice date" field="invoice_date" value={ext.invoice_date} display={fmtDate(ext.invoice_date)} onCorrect={correct} />
+      <Field label="Due date" field="due_date" value={ext.due_date} display={fmtDate(ext.due_date)} onCorrect={correct} />
+    </div>
+
+    <div className={`totals-gate ${totalsOk ? "pass" : "fail"}`}>
+      <div className="gate-head">
+        <h3>Totals check</h3>
+        <span className="gate-currency">{ext.currency || ""}</span>
+        <span className="gate-verdict">
+          {totalsOk ? <>{I.check} Adds up</> : <>{I.alert} Blocked from auto-post</>}
+        </span>
+      </div>
+      <div className="gate-sum">
+        <div className="gate-num">
+          <span>Subtotal</span>
+          <strong>{money(ext.subtotal)}</strong>
+        </div>
+        <span className="gate-op">+</span>
+        <div className="gate-num">
+          <span>Tax</span>
+          <strong>{money(ext.tax)}</strong>
+        </div>
+        <span className="gate-op gate-op--eq">{totalsOk ? "=" : "≠"}</span>
+        <div className="gate-num">
+          <span>Total</span>
+          <strong>{money(ext.total)}</strong>
+        </div>
+      </div>
+      {totalsOk === false && (
+        <p className="gate-why">
+          Subtotal plus tax is {money(Math.abs(totalsDiff))}{" "}
+          {totalsDiff < 0 ? "less" : "more"} than the total. A person has to review
+          this invoice — it can never post on its own.
+        </p>
+      )}
+    </div>
+
+    <div className="split">
+      <div className="panel">
+        <h3>Purchase order match</h3>
+        {match ? (
+          <>
+            <div className="po-head">
+              <span className={`chip chip-${match.verdict === "matched" ? "success" : match.verdict === "mismatch" ? "danger" : "warn"}`}>
+                {(match.verdict || "—").replace("_", " ")}
+              </span>
+              <span className="muted">
+                {match.po_id ? `PO record ${match.po_id}` : "No PO"} · {match.match_type} match
+              </span>
+            </div>
+            <dl className="po-diffs">
+              <div className={Number(match.qty_diff || 0) !== 0 ? "is-off" : ""}>
+                <dt>Quantity diff</dt>
+                <dd>{match.qty_diff ?? "—"}</dd>
+              </div>
+              <div className={Number(match.price_diff || 0) !== 0 ? "is-off" : ""}>
+                <dt>Price diff</dt>
+                <dd>{match.price_diff !== null && match.price_diff !== undefined ? money(match.price_diff) : "—"}</dd>
+              </div>
+              <div className={Number(match.amount_diff || 0) !== 0 ? "is-off" : ""}>
+                <dt>Amount diff</dt>
+                <dd>
+                  {match.amount_diff !== null && match.amount_diff !== undefined
+                    ? `${Number(match.amount_diff) > 0 ? "+" : ""}${money(match.amount_diff)}`
+                    : "—"}
+                </dd>
+              </div>
+            </dl>
+          </>
+        ) : (
+          <p className="muted">No purchase order was matched to this invoice.</p>
+        )}
+      </div>
+
+      <div className="panel">
+        <h3>What the score looks at</h3>
+        <ul className="signals">
+          {signals.map((s, i) => (
+            <li key={s.label} style={{ "--i": i }}>
+              <span className="sig-label">{s.label}</span>
+              <span className="meter"><i className={s.tone} style={{ transform: `scaleX(${Math.max(0.04, Math.min(1, s.meter))})` }} /></span>
+              <span className="sig-value">
+                <strong>{s.value}</strong>
+                <span className={`dot ${s.tone}`} />
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
+
+    <div className="lines">
+      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "0.75rem", flexWrap: "wrap" }}>
+        <h3 style={{ margin: 0 }}>Line items &amp; GL coding</h3>
+        {!addingLine && (
+          <button
+            type="button"
+            className="btn ghost"
+            onClick={() => setAddingLine(true)}
+            disabled={busy !== ""}
+          >
+            Add item
+          </button>
+        )}
+      </div>
+
+      {addingLine && (
+        <form
+          onSubmit={addLineItem}
+          className="panel"
+          style={{ marginTop: "0.75rem", marginBottom: "0.75rem" }}
+        >
+          <p className="muted" style={{ marginBottom: "0.65rem", fontSize: "0.875rem" }}>
+            Extraction found no lines (or missed some). Add what was on the receipt by hand.
+          </p>
+          <div className="fields" style={{ gridTemplateColumns: "1fr 1fr" }}>
+            <label className="field" style={{ gridColumn: "1 / -1" }}>
+              <span className="field__label">Description</span>
+              <input
+                required
+                value={lineForm.description}
+                onChange={(e) => setLineForm((f) => ({ ...f, description: e.target.value }))}
+                placeholder="e.g. Office supplies"
+                style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
+              />
+            </label>
+            <label className="field">
+              <span className="field__label">Qty</span>
+              <input
+                type="number"
+                step="any"
+                value={lineForm.qty}
+                onChange={(e) => setLineForm((f) => ({ ...f, qty: e.target.value }))}
+                style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
+              />
+            </label>
+            <label className="field">
+              <span className="field__label">Unit price</span>
+              <input
+                type="number"
+                step="any"
+                value={lineForm.unit_price}
+                onChange={(e) => setLineForm((f) => ({ ...f, unit_price: e.target.value }))}
+                style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
+              />
+            </label>
+            <label className="field">
+              <span className="field__label">Amount</span>
+              <input
+                type="number"
+                step="any"
+                value={lineForm.amount}
+                onChange={(e) => setLineForm((f) => ({ ...f, amount: e.target.value }))}
+                style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
+              />
+            </label>
+            <label className="field">
+              <span className="field__label">GL account</span>
+              <select
+                value={lineForm.gl_account_id}
+                onChange={(e) => setLineForm((f) => ({ ...f, gl_account_id: e.target.value }))}
+                style={{ width: "100%", padding: "0.45rem 0.6rem", borderRadius: 8, border: "1px solid var(--border, #e2e8f0)" }}
+              >
+                <option value="">— optional —</option>
+                {glOptions.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.code} — {g.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="btns" style={{ marginTop: "0.75rem", display: "flex", gap: "0.5rem" }}>
+            <button type="submit" className="btn primary" disabled={busy === "add-line"}>
+              {busy === "add-line" ? "Saving…" : "Save item"}
+            </button>
+            <button
+              type="button"
+              className="btn ghost"
+              disabled={busy === "add-line"}
+              onClick={() => {
+                setAddingLine(false);
+                setLineForm({ description: "", qty: "", unit_price: "", amount: "", gl_account_id: "" });
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        </form>
+      )}
+
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Description</th>
+              <th className="num">Qty</th>
+              <th className="num">Unit price</th>
+              <th className="num">Amount</th>
+              <th>GL account</th>
+            </tr>
+          </thead>
+          <tbody>
+            {ext.line_items.length === 0 && !addingLine && (
+              <tr>
+                <td colSpan={5} className="muted" style={{ padding: "0.85rem 0.6rem" }}>
+                  No line items yet. Use <strong>Add item</strong> if this was a receipt the system could not split.
+                </td>
+              </tr>
+            )}
+            {ext.line_items.map((li, i) => {
+              const gl = li.predicted_gl_account_id ? glMap[li.predicted_gl_account_id] : null;
+              return (
+                <tr key={li.id} style={{ animationDelay: `${i * 60 + 150}ms` }}>
+                  <td className="lines-desc">{li.description}</td>
+                  <td className="num">{li.qty ?? "—"}</td>
+                  <td className="num">{money(li.unit_price)}</td>
+                  <td className="num">{money(li.amount)}</td>
+                  <td className="lines-gl">
+                    <select
+                      value={li.predicted_gl_account_id ?? ""}
+                      disabled={busy === `gl-${li.id}` || busy === "add-line"}
+                      onChange={(e) => {
+                        const v = e.target.value;
+                        if (v) setLineGl(li.id, v);
+                      }}
+                      style={{
+                        width: "100%",
+                        maxWidth: 260,
+                        padding: "0.35rem 0.5rem",
+                        borderRadius: 8,
+                        border: "1px solid var(--border, #e2e8f0)",
+                        fontSize: "0.85rem",
+                      }}
+                      title="Change GL account"
+                    >
+                      <option value="">
+                        {gl ? `${gl.code} — ${gl.name}` : "Needs a GL account"}
+                      </option>
+                      {glOptions.map((g) => (
+                        <option key={g.id} value={g.id}>
+                          {g.code} — {g.name}
+                        </option>
+                      ))}
+                    </select>
+                    {li.gl_reason && (
+                      <p className="muted" style={{ marginTop: "0.25rem", fontSize: "0.75rem" }}>
+                        {li.gl_reason}
+                        {li.gl_confidence != null && (
+                          <> · {Math.round(li.gl_confidence * 100)}% sure</>
+                        )}
+                      </p>
+                    )}
+                    {!li.gl_reason && !gl && (
+                      <span className="gl">
+                        <em className="warn">Needs a GL account</em>
+                      </span>
+                    )}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </>
+) : (
+  <div className="empty">
+    <h3>Not read yet</h3>
+    <p>This document is waiting. Press "Process {pendingCount} pending" at the top and the system will read it.</p>
+  </div>
+)}
+
+{detail.bill && (
+  <div className="decision-bar">
+    <div className="hint">{armed ? "Press the same button again to confirm." : dockText}</div>
+    <div className="btns">
+      <button
+        className={`btn danger ${armed === "reject" ? "is-armed" : ""}`}
+        onClick={() => act("reject")}
+        disabled={busy !== ""}
+      >
+        {armed === "reject" ? "Sure? Press again" : "Reject"} <kbd>R</kbd>
+      </button>
+      <button
+        className={`btn success ${armed === "approve" ? "is-armed" : ""}`}
+        onClick={() => act("approve")}
+        disabled={busy !== ""}
+      >
+        {armed === "approve" ? "Sure? Press again" : "Approve bill"} <kbd>A</kbd>
+      </button>
+    </div>
+  </div>
+)}
+
+{stamp && (
+  <div className={`stamp stamp--${stamp}`}>
+    <span>{stamp === "approve" ? "Approved" : "Rejected"}</span>
+  </div>
+)}
+</div>
+)}
+</section>
+</main>
+
+{dragging && (
+<div className="drop">
+<div className="drop-logo">B</div>
+Drop the invoice to upload it
+</div>
+)}
+
+<div className="toasts">
+{toasts.map((t) => (
+<div key={t.id} className={`toast toast-${t.tone}`}>
+<span className="toast-icon">{t.tone === "error" ? "!" : I.check}</span>
+<span className="toast-text">
+<strong>{t.title}</strong>
+{t.sub && <span>{t.sub}</span>}
+</span>
+<button onClick={() => setToasts((x) => x.filter((y) => y.id !== t.id))}>×</button>
+</div>
+))}
+</div>
+</div>
+);
 }

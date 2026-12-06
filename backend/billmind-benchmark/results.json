@@ -1,0 +1,317 @@
+{
+  "invoices": 20,
+  "field_accuracy": {
+    "vendor": 1.0,
+    "invoice_number": 1.0,
+    "invoice_date": 1.0,
+    "due_date": 1.0,
+    "subtotal": 1.0,
+    "tax": 1.0,
+    "total": 1.0,
+    "line_item_count": 1.0,
+    "line_items_amount": 1.0
+  },
+  "overall": 1.0,
+  "rows": [
+    {
+      "file": "invoice_01.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_02.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_03.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_04.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_05.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_06.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_07.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_08.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_09.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_10.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_11.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_12.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_13.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_14.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_15.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_16.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_17.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_18.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_19.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    },
+    {
+      "file": "invoice_20.pdf",
+      "checks": {
+        "vendor": true,
+        "invoice_number": true,
+        "invoice_date": true,
+        "due_date": true,
+        "subtotal": true,
+        "tax": true,
+        "total": true,
+        "line_item_count": true,
+        "line_items_amount": true
+      },
+      "stage_used": "text"
+    }
+  ]
+}

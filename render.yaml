@@ -1,0 +1,37 @@
+# BillMind on Render — backend API (Docker) + Postgres.
+# Dashboard: New -> Blueprint -> pick the billmind repo -> Apply.
+# Secrets marked sync:false are typed into the Render dashboard by hand
+# (never committed): GEMINI_API_KEY, QBO_CLIENT_ID, QBO_CLIENT_SECRET.
+services:
+  - type: web
+    name: billmind-api
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    plan: free
+    healthCheckPath: /health
+    envVars:
+      - key: DATABASE_URL
+        fromDatabase:
+          name: billmind-db
+          property: connectionString
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: VISION_MODEL
+        value: gemini-3.5-flash-lite
+      - key: QBO_CLIENT_ID
+        sync: false
+      - key: QBO_CLIENT_SECRET
+        sync: false
+      - key: QBO_REDIRECT_URI
+        sync: false
+      # The deployed frontend origin(s), comma-separated, e.g.
+      # https://billmind.vercel.app — set after the frontend is live.
+      - key: FRONTEND_ORIGINS
+        sync: false
+
+databases:
+  - name: billmind-db
+    plan: free
+    databaseName: billmind
+    user: billmind

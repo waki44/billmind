@@ -1,0 +1,682 @@
+[
+  {
+    "file": "invoice_01.pdf",
+    "vendor": "CloudServe Technologies (Pvt) Ltd",
+    "invoice_number": "INV-2026-1007",
+    "invoice_date": "2026-11-04",
+    "due_date": "2026-10-24",
+    "subtotal": 215126.4,
+    "tax": 36571.49,
+    "total": 251697.89,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Office chair ergonomic",
+        "qty": 2,
+        "unit_price": 34240.79,
+        "amount": 68481.58
+      },
+      {
+        "description": "Software licence (annual)",
+        "qty": 9,
+        "unit_price": 15303.68,
+        "amount": 137733.12
+      },
+      {
+        "description": "Wireless mouse",
+        "qty": 7,
+        "unit_price": 1273.1,
+        "amount": 8911.7
+      }
+    ]
+  },
+  {
+    "file": "invoice_02.pdf",
+    "vendor": "TechMart Pakistan",
+    "invoice_number": "INV-2026-1014",
+    "invoice_date": "2026-09-07",
+    "due_date": "2026-10-17",
+    "subtotal": 526199.64,
+    "tax": 89453.94,
+    "total": 615653.58,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Cloud hosting - monthly plan",
+        "qty": 8,
+        "unit_price": 10687.29,
+        "amount": 85498.32
+      },
+      {
+        "description": "Course fee - Python bootcamp",
+        "qty": 1,
+        "unit_price": 50352.29,
+        "amount": 50352.29
+      },
+      {
+        "description": "Printer toner cartridge",
+        "qty": 3,
+        "unit_price": 10037.91,
+        "amount": 30113.73
+      },
+      {
+        "description": "Solar panel 550W",
+        "qty": 6,
+        "unit_price": 32723.81,
+        "amount": 196342.86
+      },
+      {
+        "description": "Office chair ergonomic",
+        "qty": 4,
+        "unit_price": 40973.11,
+        "amount": 163892.44
+      }
+    ]
+  },
+  {
+    "file": "invoice_03.pdf",
+    "vendor": "BrightPrint Studio",
+    "invoice_number": "INV-2026-1021",
+    "invoice_date": "2026-10-04",
+    "due_date": "2026-10-13",
+    "subtotal": 10957.98,
+    "tax": 547.9,
+    "total": 11505.88,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Catering per head",
+        "qty": 6,
+        "unit_price": 1826.33,
+        "amount": 10957.98
+      }
+    ]
+  },
+  {
+    "file": "invoice_04.pdf",
+    "vendor": "DataNest Solutions",
+    "invoice_number": "INV-2026-1028",
+    "invoice_date": "2026-09-24",
+    "due_date": "2026-11-18",
+    "subtotal": 43873.46,
+    "tax": 7458.49,
+    "total": 51331.95,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Security camera installation",
+        "qty": 2,
+        "unit_price": 21936.73,
+        "amount": 43873.46
+      }
+    ]
+  },
+  {
+    "file": "invoice_05.pdf",
+    "vendor": "OfficePro Supplies",
+    "invoice_number": "INV-2026-1035",
+    "invoice_date": "2026-11-20",
+    "due_date": "2026-11-19",
+    "subtotal": 41540.86,
+    "tax": 7477.35,
+    "total": 49018.21,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "SSL certificate",
+        "qty": 4,
+        "unit_price": 7638.41,
+        "amount": 30553.64
+      },
+      {
+        "description": "Domain registration (1 year)",
+        "qty": 2,
+        "unit_price": 5493.61,
+        "amount": 10987.22
+      }
+    ]
+  },
+  {
+    "file": "invoice_06.pdf",
+    "vendor": "PixelWorks Design Co",
+    "invoice_number": "INV-2026-1042",
+    "invoice_date": "2026-09-13",
+    "due_date": "2026-11-15",
+    "subtotal": 40171.72,
+    "tax": 0.0,
+    "total": 40171.72,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "A4 paper ream (500 sheets)",
+        "qty": 4,
+        "unit_price": 1369.12,
+        "amount": 5476.48
+      },
+      {
+        "description": "Catering per head",
+        "qty": 2,
+        "unit_price": 1835.52,
+        "amount": 3671.04
+      },
+      {
+        "description": "Consultation hours",
+        "qty": 3,
+        "unit_price": 10341.4,
+        "amount": 31024.2
+      }
+    ]
+  },
+  {
+    "file": "invoice_07.pdf",
+    "vendor": "NetLink Internet Services",
+    "invoice_number": "INV-2026-1049",
+    "invoice_date": "2026-09-06",
+    "due_date": "2026-11-13",
+    "subtotal": 218337.66,
+    "tax": 37117.4,
+    "total": 255455.06,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Course fee - Python bootcamp",
+        "qty": 1,
+        "unit_price": 29161.92,
+        "amount": 29161.92
+      },
+      {
+        "description": "Office chair ergonomic",
+        "qty": 1,
+        "unit_price": 37321.1,
+        "amount": 37321.1
+      },
+      {
+        "description": "Social media management (monthly)",
+        "qty": 7,
+        "unit_price": 21693.52,
+        "amount": 151854.64
+      }
+    ]
+  },
+  {
+    "file": "invoice_08.pdf",
+    "vendor": "FreshFoods Catering",
+    "invoice_number": "INV-2026-1056",
+    "invoice_date": "2026-09-19",
+    "due_date": "2026-12-11",
+    "subtotal": 77889.82,
+    "tax": 3894.49,
+    "total": 81784.31,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Cleaning service visit",
+        "qty": 8,
+        "unit_price": 3571.49,
+        "amount": 28571.92
+      },
+      {
+        "description": "Security camera installation",
+        "qty": 3,
+        "unit_price": 16439.3,
+        "amount": 49317.9
+      }
+    ]
+  },
+  {
+    "file": "invoice_09.pdf",
+    "vendor": "SecureGuard Systems",
+    "invoice_number": "INV-2026-1063",
+    "invoice_date": "2026-11-18",
+    "due_date": "2026-11-24",
+    "subtotal": 397240.1,
+    "tax": 67530.82,
+    "total": 464770.92,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Solar panel 550W",
+        "qty": 3,
+        "unit_price": 36661.95,
+        "amount": 109985.85
+      },
+      {
+        "description": "Consultation hours",
+        "qty": 2,
+        "unit_price": 12557.82,
+        "amount": 25115.64
+      },
+      {
+        "description": "Security camera installation",
+        "qty": 2,
+        "unit_price": 14751.14,
+        "amount": 29502.28
+      },
+      {
+        "description": "Catering per head",
+        "qty": 3,
+        "unit_price": 2146.53,
+        "amount": 6439.59
+      },
+      {
+        "description": "Office chair ergonomic",
+        "qty": 7,
+        "unit_price": 32313.82,
+        "amount": 226196.74
+      }
+    ]
+  },
+  {
+    "file": "invoice_10.pdf",
+    "vendor": "TravelEase Agency",
+    "invoice_number": "INV-2026-1070",
+    "invoice_date": "2026-10-13",
+    "due_date": "2026-12-15",
+    "subtotal": 338807.32,
+    "tax": 0.0,
+    "total": 338807.32,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Internet package 50 Mbps",
+        "qty": 6,
+        "unit_price": 4001.98,
+        "amount": 24011.88
+      },
+      {
+        "description": "Course fee - Python bootcamp",
+        "qty": 7,
+        "unit_price": 26326.31,
+        "amount": 184284.17
+      },
+      {
+        "description": "Cloud hosting - monthly plan",
+        "qty": 1,
+        "unit_price": 14515.07,
+        "amount": 14515.07
+      },
+      {
+        "description": "Laptop stand aluminium",
+        "qty": 5,
+        "unit_price": 4424.1,
+        "amount": 22120.5
+      },
+      {
+        "description": "Software licence (annual)",
+        "qty": 3,
+        "unit_price": 31291.9,
+        "amount": 93875.7
+      }
+    ]
+  },
+  {
+    "file": "invoice_11.pdf",
+    "vendor": "GlobalSoft Inc",
+    "invoice_number": "INV-2026-1077",
+    "invoice_date": "2026-09-28",
+    "due_date": "2026-12-10",
+    "subtotal": 566865.24,
+    "tax": 0.0,
+    "total": 566865.24,
+    "currency": "USD",
+    "line_items": [
+      {
+        "description": "Software licence (annual)",
+        "qty": 9,
+        "unit_price": 48232.99,
+        "amount": 434096.91
+      },
+      {
+        "description": "Printer toner cartridge",
+        "qty": 9,
+        "unit_price": 11470.21,
+        "amount": 103231.89
+      },
+      {
+        "description": "Wireless mouse",
+        "qty": 10,
+        "unit_price": 1945.56,
+        "amount": 19455.6
+      },
+      {
+        "description": "Catering per head",
+        "qty": 1,
+        "unit_price": 990.18,
+        "amount": 990.18
+      },
+      {
+        "description": "A4 paper ream (500 sheets)",
+        "qty": 6,
+        "unit_price": 1515.11,
+        "amount": 9090.66
+      }
+    ]
+  },
+  {
+    "file": "invoice_12.pdf",
+    "vendor": "MedSupply Distributors",
+    "invoice_number": "INV-2026-1084",
+    "invoice_date": "2026-10-08",
+    "due_date": "2026-10-08",
+    "subtotal": 372695.85,
+    "tax": 63358.29,
+    "total": 436054.14,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "SSL certificate",
+        "qty": 3,
+        "unit_price": 6958.5,
+        "amount": 20875.5
+      },
+      {
+        "description": "Software licence (annual)",
+        "qty": 9,
+        "unit_price": 18274.82,
+        "amount": 164473.38
+      },
+      {
+        "description": "Cleaning service visit",
+        "qty": 9,
+        "unit_price": 6489.73,
+        "amount": 58407.57
+      },
+      {
+        "description": "Consultation hours",
+        "qty": 7,
+        "unit_price": 14643.63,
+        "amount": 102505.41
+      },
+      {
+        "description": "Wireless mouse",
+        "qty": 9,
+        "unit_price": 2937.11,
+        "amount": 26433.99
+      }
+    ]
+  },
+  {
+    "file": "invoice_13.pdf",
+    "vendor": "BuildRight Construction",
+    "invoice_number": "INV-2026-1091",
+    "invoice_date": "2026-11-07",
+    "due_date": "2026-12-10",
+    "subtotal": 294547.2,
+    "tax": 53018.5,
+    "total": 347565.7,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Catering per head",
+        "qty": 2,
+        "unit_price": 1221.44,
+        "amount": 2442.88
+      },
+      {
+        "description": "Business cards (1000 pcs)",
+        "qty": 2,
+        "unit_price": 2345.21,
+        "amount": 4690.42
+      },
+      {
+        "description": "Car battery 70Ah",
+        "qty": 10,
+        "unit_price": 21539.22,
+        "amount": 215392.2
+      },
+      {
+        "description": "Consultation hours",
+        "qty": 10,
+        "unit_price": 7202.17,
+        "amount": 72021.7
+      }
+    ]
+  },
+  {
+    "file": "invoice_14.pdf",
+    "vendor": "GreenEnergy Solar",
+    "invoice_number": "INV-2026-1098",
+    "invoice_date": "2026-09-23",
+    "due_date": "2026-12-02",
+    "subtotal": 34449.52,
+    "tax": 5856.42,
+    "total": 40305.94,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "SSL certificate",
+        "qty": 6,
+        "unit_price": 3425.14,
+        "amount": 20550.84
+      },
+      {
+        "description": "Domain registration (1 year)",
+        "qty": 4,
+        "unit_price": 3474.67,
+        "amount": 13898.68
+      }
+    ]
+  },
+  {
+    "file": "invoice_15.pdf",
+    "vendor": "QuickPrint Express",
+    "invoice_number": "INV-2026-1105",
+    "invoice_date": "2026-10-07",
+    "due_date": "2026-12-05",
+    "subtotal": 354802.19,
+    "tax": 17740.11,
+    "total": 372542.3,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Consultation hours",
+        "qty": 4,
+        "unit_price": 5943.26,
+        "amount": 23773.04
+      },
+      {
+        "description": "Cleaning service visit",
+        "qty": 7,
+        "unit_price": 4417.19,
+        "amount": 30920.33
+      },
+      {
+        "description": "Office chair ergonomic",
+        "qty": 7,
+        "unit_price": 29208.59,
+        "amount": 204460.13
+      },
+      {
+        "description": "Software licence (annual)",
+        "qty": 1,
+        "unit_price": 37587.85,
+        "amount": 37587.85
+      },
+      {
+        "description": "Solar panel 550W",
+        "qty": 2,
+        "unit_price": 29030.42,
+        "amount": 58060.84
+      }
+    ]
+  },
+  {
+    "file": "invoice_16.pdf",
+    "vendor": "SoftCloud Hosting",
+    "invoice_number": "INV-2026-1112",
+    "invoice_date": "2026-11-11",
+    "due_date": "2026-10-08",
+    "subtotal": 144714.87,
+    "tax": 0.0,
+    "total": 144714.87,
+    "currency": "USD",
+    "line_items": [
+      {
+        "description": "Printer toner cartridge",
+        "qty": 8,
+        "unit_price": 6411.18,
+        "amount": 51289.44
+      },
+      {
+        "description": "Course fee - Python bootcamp",
+        "qty": 3,
+        "unit_price": 31141.81,
+        "amount": 93425.43
+      }
+    ]
+  },
+  {
+    "file": "invoice_17.pdf",
+    "vendor": "CityMart Wholesale",
+    "invoice_number": "INV-2026-1119",
+    "invoice_date": "2026-09-28",
+    "due_date": "2026-10-15",
+    "subtotal": 492734.33,
+    "tax": 83764.84,
+    "total": 576499.17,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Laptop stand aluminium",
+        "qty": 4,
+        "unit_price": 2249.04,
+        "amount": 8996.16
+      },
+      {
+        "description": "Domain registration (1 year)",
+        "qty": 8,
+        "unit_price": 4184.75,
+        "amount": 33478.0
+      },
+      {
+        "description": "Course fee - Python bootcamp",
+        "qty": 7,
+        "unit_price": 56097.71,
+        "amount": 392683.97
+      },
+      {
+        "description": "Cloud hosting - monthly plan",
+        "qty": 3,
+        "unit_price": 8479.22,
+        "amount": 25437.66
+      },
+      {
+        "description": "SSL certificate",
+        "qty": 7,
+        "unit_price": 4591.22,
+        "amount": 32138.54
+      }
+    ]
+  },
+  {
+    "file": "invoice_18.pdf",
+    "vendor": "ProClean Services",
+    "invoice_number": "INV-2026-1126",
+    "invoice_date": "2026-10-10",
+    "due_date": "2026-11-23",
+    "subtotal": 450337.73,
+    "tax": 22516.89,
+    "total": 472854.62,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Cleaning service visit",
+        "qty": 1,
+        "unit_price": 5316.72,
+        "amount": 5316.72
+      },
+      {
+        "description": "Wireless mouse",
+        "qty": 9,
+        "unit_price": 1340.2,
+        "amount": 12061.8
+      },
+      {
+        "description": "Printer toner cartridge",
+        "qty": 6,
+        "unit_price": 5871.57,
+        "amount": 35229.42
+      },
+      {
+        "description": "Logo design service",
+        "qty": 10,
+        "unit_price": 16105.4,
+        "amount": 161054.0
+      },
+      {
+        "description": "Course fee - Python bootcamp",
+        "qty": 9,
+        "unit_price": 26297.31,
+        "amount": 236675.79
+      }
+    ]
+  },
+  {
+    "file": "invoice_19.pdf",
+    "vendor": "AutoParts Pakistan",
+    "invoice_number": "INV-2026-1133",
+    "invoice_date": "2026-11-03",
+    "due_date": "2026-10-03",
+    "subtotal": 559819.2,
+    "tax": 100767.46,
+    "total": 660586.66,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "SSL certificate",
+        "qty": 10,
+        "unit_price": 6567.11,
+        "amount": 65671.1
+      },
+      {
+        "description": "Office chair ergonomic",
+        "qty": 10,
+        "unit_price": 19967.6,
+        "amount": 199676.0
+      },
+      {
+        "description": "Security camera installation",
+        "qty": 10,
+        "unit_price": 22174.08,
+        "amount": 221740.8
+      },
+      {
+        "description": "Laptop stand aluminium",
+        "qty": 6,
+        "unit_price": 4323.71,
+        "amount": 25942.26
+      },
+      {
+        "description": "Consultation hours",
+        "qty": 4,
+        "unit_price": 11697.26,
+        "amount": 46789.04
+      }
+    ]
+  },
+  {
+    "file": "invoice_20.pdf",
+    "vendor": "LearnHub Academy",
+    "invoice_number": "INV-2026-1140",
+    "invoice_date": "2026-10-08",
+    "due_date": "2026-11-13",
+    "subtotal": 145806.44,
+    "tax": 0.0,
+    "total": 145806.44,
+    "currency": "PKR",
+    "line_items": [
+      {
+        "description": "Logo design service",
+        "qty": 6,
+        "unit_price": 23793.31,
+        "amount": 142759.86
+      },
+      {
+        "description": "Business cards (1000 pcs)",
+        "qty": 2,
+        "unit_price": 1523.29,
+        "amount": 3046.58
+      }
+    ]
+  }
+]

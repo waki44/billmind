@@ -4,6 +4,8 @@ Run: uvicorn app.main:app --reload   (docs at /docs)
 """
 from contextlib import asynccontextmanager
 
+import os
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -28,7 +30,11 @@ app = FastAPI(
 # The React review UI (Vite dev server) calls this API from the browser.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_origins=[
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        *[o.strip() for o in os.environ.get("FRONTEND_ORIGINS", "").split(",") if o.strip()],
+    ],
     allow_methods=["*"],
     allow_headers=["*"],
 )
